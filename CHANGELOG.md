@@ -6,6 +6,12 @@
 
 ## 日本語
 
+### [1.7.1] - 未公開
+
+- `batch_update_partial()` は、行間検証が必要な場合にだけ受理済み行の辞書をコピーします。フックがない場合や行単位の検証だけの場合は、このコピーを省きます。
+- インデックス付き `UniqueHook` のバッチ検証で、組み込みの文字列は辞書で重複を照合します。ほかの型は従来と同じ順序で等価比較します。
+- v2 フラッシュは既存のトランザクション単位で一時リストを作ります。容量制限付きキャッシュの `to_dict()` と同期・非同期のイテレーターでも、一時オブジェクトの保持量を削減しました。
+
 ### [1.7.0] - 2026-11-18
 
 - JSON フィールドに索引を作る `create_json_index()` と、一致するキーをキー順に返す `find_by()` を同期・非同期 API に追加しました。索引は任意で、更新と削除は SQLite が反映します。真偽値と数値を区別し、`include_type=True` で JSON 型も索引に記録できます。
@@ -1361,6 +1367,12 @@
 
 
 ## English
+
+### [1.7.1] - Unreleased
+
+- `batch_update_partial()` copies accepted rows only when a cross-row validator needs them. Batches without hooks and batches with per-row hooks avoid those copies.
+- Indexed `UniqueHook` uses dictionary lookups to check duplicate strings during batch validation. Other value types retain the existing comparison order.
+- v2 flushes create temporary lists at the existing transaction boundaries. `to_dict()` with an evicting cache and the sync and async iterators also retain fewer temporary objects.
 
 ### [1.7.0] - 2026-11-18
 

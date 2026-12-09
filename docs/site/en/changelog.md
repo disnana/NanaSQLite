@@ -4,6 +4,12 @@ outline: [2, 3]
 
 # Changelog
 
+### [1.7.1] - Unreleased
+
+- `batch_update_partial()` copies accepted rows only when a cross-row validator needs them. Batches without hooks and batches with per-row hooks avoid those copies.
+- Indexed `UniqueHook` uses dictionary lookups to check duplicate strings during batch validation. Other value types retain the existing comparison order.
+- v2 flushes create temporary lists at the existing transaction boundaries. `to_dict()` with an evicting cache and the sync and async iterators also retain fewer temporary objects.
+
 ### [1.7.0] - 2026-11-18
 
 - Added sync and async `create_json_index()` and `find_by()` to index JSON fields and return matching keys in key order. SQLite maintains each opt-in index on writes and deletes. Boolean and numeric filters are distinct. Pass `include_type=True` to store the JSON type in the index.
