@@ -472,7 +472,9 @@ class UniqueHook(BaseHook):
         This explicit batch pass closes both false-negative and false-positive
         cases while retaining the normal hook lifecycle.
         """
-        candidates: list[tuple[str, Any]] = []
+        # A dict preserves insertion order if a later, custom value requires
+        # switching back to the original left-to-right equality comparisons.
+        candidates: dict[str, None] | list[Any] = {} if self.use_index else []
         for key, value in mapping.items():
             if not self._should_run(key):
                 continue
@@ -488,9 +490,16 @@ class UniqueHook(BaseHook):
                         f"UniqueHook: use_index=True requires hashable field values, "
                         f"but field '{field_name}' returned an unhashable value."
                     ) from exc
-            if any(existing_value == check_val for _, existing_value in candidates):
+            if isinstance(candidates, dict):
+                if type(check_val) is str:
+                    if check_val in candidates:
+                        raise NanaSQLiteValidationError("Unique constraint violation: duplicate value detected")
+                    candidates[check_val] = None
+                    continue
+                candidates = list(candidates)
+            if any(existing_value == check_val for existing_value in candidates):
                 raise NanaSQLiteValidationError("Unique constraint violation: duplicate value detected")
-            candidates.append((key, check_val))
+            candidates.append(check_val)
 
         if not candidates:
             return
@@ -504,7 +513,11 @@ class UniqueHook(BaseHook):
             if existing_value is not None:
                 existing_values.append(existing_value)
 
-        for _, check_val in candidates:
+        if isinstance(candidates, dict) and all(type(value) is str for value in existing_values):
+            if any(value in candidates for value in existing_values):
+                raise NanaSQLiteValidationError("Unique constraint violation: duplicate value detected")
+            return
+        for check_val in candidates:
             if any(existing_value == check_val for existing_value in existing_values):
                 raise NanaSQLiteValidationError("Unique constraint violation: duplicate value detected")
 

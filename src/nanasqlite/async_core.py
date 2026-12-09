@@ -483,6 +483,7 @@ class AsyncNanaSQLite:
                 yield item
             if len(page) < batch_size:
                 return
+            del item, page  # Release the consumed page before the next executor call.
 
     def _try_get_unbounded_cache_hit(self, key: str, default: Any = None) -> tuple[bool, Any]:
         """Return a cached unbounded value without crossing the executor boundary."""

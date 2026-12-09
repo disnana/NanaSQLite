@@ -173,6 +173,21 @@ def test_iterator_releases_cursor_and_lock_between_pages(tmp_path):
         assert db.backup(str(tmp_path / "snapshot.db")) is None
 
 
+def test_iterator_snapshots_raw_page_before_decoders_and_read_hooks(tmp_path):
+    class InstallReadHook(NanaSQLite):
+        def _deserialize(self, raw):
+            value = super()._deserialize(raw)
+            if not self._hooks:
+                self.add_hook(ReadHook())
+                self["c"] = 30
+            return value
+
+    with InstallReadHook(str(tmp_path / "iter.db")) as db:
+        db.batch_update({"a": 1, "b": 2, "c": 3})
+        assert list(db.iter_items(3)) == [(k, {"wrapped": n}) for k, n in (("a", 1), ("b", 2), ("c", 3))]
+        assert db["c"] == {"wrapped": 30}
+
+
 @pytest.mark.parametrize("size", [0, -1, True, 1.5, "1"])
 def test_iterator_validates_batch_size(size):
     with NanaSQLite(":memory:") as db, pytest.raises(NanaSQLiteValidationError):
