@@ -6,6 +6,7 @@ import threading
 import warnings
 import weakref
 from collections.abc import Hashable
+from importlib import import_module
 from re import Pattern
 from typing import Any, Callable
 
@@ -60,9 +61,7 @@ class BaseHook:
                 # Preserve the original flags (IGNORECASE, MULTILINE, etc.) when
                 # re-compiling with RE2.  If RE2 does not support a given flag it
                 # will raise re2.error, which is handled by the re_fallback logic.
-                self._key_regex = self._compile_re2(
-                    key_pattern.pattern, re_fallback, flags=key_pattern.flags
-                )
+                self._key_regex = self._compile_re2(key_pattern.pattern, re_fallback, flags=key_pattern.flags)
             else:
                 self._key_regex = key_pattern
         else:
@@ -76,7 +75,7 @@ class BaseHook:
                 # ただし、コンパイル済み Pattern を経由して ReDoS ブラックリストを
                 # バイパスできないよう、pattern.pattern（元のパターン文字列）に
                 # 対しては必ずバリデーションを実行する（セキュリティ要件）。
-                self._validate_regex_pattern(key_pattern.pattern)
+                self._validate_regex_pattern(key_pattern.pattern, key_pattern.flags)
                 self._key_regex = key_pattern
             else:
                 self._key_regex = key_pattern
@@ -120,9 +119,7 @@ class BaseHook:
                 _val = getattr(re, _name, 0)
                 if unsupported & _val:
                     unsupported_names.append(f"re.{_name}")
-            unsupported_desc = (
-                ", ".join(unsupported_names) if unsupported_names else hex(unsupported)
-            )
+            unsupported_desc = ", ".join(unsupported_names) if unsupported_names else hex(unsupported)
             msg = (
                 f"RE2 cannot preserve Python re flags ({unsupported_desc}) "
                 f"for pattern {pattern!r}. "
@@ -172,27 +169,52 @@ class BaseHook:
                 return re.compile(pattern, flags)
             raise
 
-    def _validate_regex_pattern(self, pattern: str) -> None:
+    def _validate_regex_pattern(self, pattern: str, flags: int = 0) -> None:
         """Validate regex patterns to prevent ReDoS attacks.
 
         This check is only performed when google-re2 is NOT available.
         When RE2 is active, all patterns are inherently safe (linear-time).
         """
-        # Check for known dangerous patterns
-        dangerous_patterns = [
-            r'\([^)]*\+\)[*+]',     # (a+)+ or (a+)*
-            r'\([^)]*\*\)[*+]',     # (a*)+ or (a*)*
-            r'\([^|]*\|[^|]*\)\*',  # (a|b)*
-            r'\([^|]*\|[^|]*\)\+',  # (a|b)+
-        ]
+        # 構文木で検証し、brace repeat・非捕捉 group・VERBOSE の別表記も扱う。
+        # This is a conservative risk check, not a linear-time guarantee.
+        try:
+            parser = import_module("re._parser")
+        except ImportError:  # Python 3.9 / 3.10
+            parser = import_module("sre_parse")
 
-        for dangerous in dangerous_patterns:
-            if re.search(dangerous, pattern):
-                raise NanaSQLiteValidationError(
-                    f"Potentially dangerous regex pattern detected: {pattern}. "
-                    "This pattern may cause ReDoS (Regular Expression Denial of Service) attacks. "
-                    "Install google-re2 (pip install nanasqlite[re2]) for linear-time regex matching."
-                )
+        def risky(nodes: Any, in_repeat: bool = False) -> bool:
+            for op, arg in nodes:
+                kind = str(op)
+                if kind in ("MAX_REPEAT", "MIN_REPEAT", "POSSESSIVE_REPEAT"):
+                    minimum, maximum, child = arg
+                    variable = minimum != maximum
+                    if variable and in_repeat:
+                        return True
+                    if risky(child, in_repeat or maximum > 1):
+                        return True
+                elif kind == "SUBPATTERN":
+                    if risky(arg[-1], in_repeat):
+                        return True
+                elif kind == "BRANCH":
+                    if in_repeat or any(risky(branch, in_repeat) for branch in arg[1]):
+                        return True
+                elif kind in ("ASSERT", "ASSERT_NOT"):
+                    if risky(arg[1], in_repeat):
+                        return True
+                elif kind == "GROUPREF_EXISTS":
+                    if risky(arg[1], in_repeat) or (arg[2] is not None and risky(arg[2], in_repeat)):
+                        return True
+                elif kind == "ATOMIC_GROUP":
+                    if risky(arg, in_repeat):
+                        return True
+            return False
+
+        if risky(parser.parse(pattern, flags)):
+            raise NanaSQLiteValidationError(
+                f"Potentially dangerous regex pattern detected: {pattern}. "
+                "This pattern may cause ReDoS (Regular Expression Denial of Service) attacks. "
+                "Install google-re2 (pip install nanasqlite[re2]) for linear-time regex matching."
+            )
 
     def _should_run(self, key: str) -> bool:
         """Determines if the hook should run for the given key."""
@@ -258,6 +280,7 @@ class CheckHook(BaseHook):
             raise NanaSQLiteValidationError(self.error_msg)
         return value
 
+
 class UniqueHook(BaseHook):
     """Ensures a specific field in a dictionary value is unique across the table.
 
@@ -312,6 +335,8 @@ class UniqueHook(BaseHook):
         # ライフサイクル外でのDB変更などで同一フィールド値を持つキーが複数存在する場合、
         # そのフィールド値を記録する。該当値については O(N) スキャンにフォールバックする。
         self._duplicate_field_values: set[Hashable] = set()
+        self._v2_indexed_fields: dict[str, Hashable] = {}
+        self._index_revision = 0
         self._index_built: bool = False
         # インデックスを構築した DB インスタンスへの弱参照。
         # 別の DB インスタンスで使用された場合に自動的に再構築するために使用する。
@@ -332,6 +357,8 @@ class UniqueHook(BaseHook):
             self._index_built = False
             self._value_to_key.clear()
             self._duplicate_field_values.clear()
+            self._v2_indexed_fields.clear()
+            self._index_revision += 1
             self._bound_db_ref = None
 
     def _extract_field(self, key: str, value: Any) -> Any:
@@ -371,6 +398,10 @@ class UniqueHook(BaseHook):
             except TypeError:
                 # アンハッシュ可能な値（dict, list など）はインデックス不可のためスキップ
                 pass
+        self._v2_indexed_fields = (
+            {key: field for field, key in self._value_to_key.items()} if getattr(db, "_v2_engine", None) else {}
+        )
+        self._index_revision += 1
         self._index_built = True
         # インデックスを構築した DB インスタンスへの弱参照を保存する。
         # 別の DB インスタンスで使用された場合に自動的に再構築するために使用する。
@@ -441,7 +472,9 @@ class UniqueHook(BaseHook):
         This explicit batch pass closes both false-negative and false-positive
         cases while retaining the normal hook lifecycle.
         """
-        candidates: list[tuple[str, Any]] = []
+        # A dict preserves insertion order if a later, custom value requires
+        # switching back to the original left-to-right equality comparisons.
+        candidates: dict[str, None] | list[Any] = {} if self.use_index else []
         for key, value in mapping.items():
             if not self._should_run(key):
                 continue
@@ -457,9 +490,16 @@ class UniqueHook(BaseHook):
                         f"UniqueHook: use_index=True requires hashable field values, "
                         f"but field '{field_name}' returned an unhashable value."
                     ) from exc
-            if any(existing_value == check_val for _, existing_value in candidates):
+            if isinstance(candidates, dict):
+                if type(check_val) is str:
+                    if check_val in candidates:
+                        raise NanaSQLiteValidationError("Unique constraint violation: duplicate value detected")
+                    candidates[check_val] = None
+                    continue
+                candidates = list(candidates)
+            if any(existing_value == check_val for existing_value in candidates):
                 raise NanaSQLiteValidationError("Unique constraint violation: duplicate value detected")
-            candidates.append((key, check_val))
+            candidates.append(check_val)
 
         if not candidates:
             return
@@ -473,13 +513,56 @@ class UniqueHook(BaseHook):
             if existing_value is not None:
                 existing_values.append(existing_value)
 
-        for _, check_val in candidates:
+        if isinstance(candidates, dict) and all(type(value) is str for value in existing_values):
+            if any(value in candidates for value in existing_values):
+                raise NanaSQLiteValidationError("Unique constraint violation: duplicate value detected")
+            return
+        for check_val in candidates:
             if any(existing_value == check_val for existing_value in existing_values):
                 raise NanaSQLiteValidationError("Unique constraint violation: duplicate value detected")
+
+    def _reconcile_v2_index(self, db: Any, key: str) -> None:
+        """Reconcile from the current value when callbacks complete out of order."""
+        missing = object()
+        while True:
+            with self._index_lock:
+                if not self._index_built or self._bound_db_ref is None or self._bound_db_ref() is not db:
+                    return
+                revision = self._index_revision
+            # Reading a cold value can need the connection lock. Keep it
+            # outside the index lock, then recheck for a concurrent update.
+            current = db._get_raw(key, missing)
+            field = None if current is missing else self._extract_field(key, current)
+            if field is not None:
+                try:
+                    hash(field)
+                except TypeError:
+                    field = None
+            with self._index_lock:
+                if revision != self._index_revision:
+                    continue
+                previous = self._v2_indexed_fields.pop(key, missing)
+                if previous is not missing and self._value_to_key.get(previous) == key:
+                    del self._value_to_key[previous]
+                if field is not None and field not in self._duplicate_field_values:
+                    owner = self._value_to_key.get(field)
+                    if owner is not None and owner != key:
+                        self._v2_indexed_fields.pop(owner, None)
+                        del self._value_to_key[field]
+                        self._duplicate_field_values.add(field)
+                    else:
+                        self._value_to_key[field] = key
+                        self._v2_indexed_fields[key] = field
+                self._index_revision += 1
+                return
 
     def on_write_success(self, db: Any, key: str, value: Any, old_value: Any) -> None:
         """DB 書き込み成功時に逆引きインデックスを更新する。"""
         if not self.use_index or not self._should_run(key):
+            return
+
+        if getattr(db, "_v2_engine", None):
+            self._reconcile_v2_index(db, key)
             return
 
         with self._index_lock:
@@ -514,6 +597,10 @@ class UniqueHook(BaseHook):
     def on_delete_success(self, db: Any, key: str, old_value: Any) -> None:
         """DB 削除成功時に逆引きインデックスからエントリを除去する。"""
         if not self.use_index or not self._should_run(key):
+            return
+
+        if getattr(db, "_v2_engine", None):
+            self._reconcile_v2_index(db, key)
             return
 
         with self._index_lock:

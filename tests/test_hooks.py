@@ -55,6 +55,52 @@ def test_foreign_key_hook(tmp_path):
         users_db["user2"] = {"name": "Bob", "group_id": "group3"}
 
 
+@pytest.mark.parametrize("in_database", [False, True])
+def test_indexed_unique_batch_preserves_custom_equality_order(in_database):
+    events = []
+
+    class Probe(str):
+        __hash__ = str.__hash__
+
+        def __eq__(self, other):
+            events.append(("compare", other))
+            return other == "beta"
+
+    def extract(key, value):
+        events.append(("extract", key))
+        return value
+
+    hook = UniqueHook(extract, use_index=True)
+    batch = {"a": "alpha", "b": "beta"}
+    existing = {}
+    if in_database:
+        existing.update({"probe": Probe("probe"), "last": "gamma"})
+        expected = [("extract", "probe"), ("extract", "last")]
+    else:
+        batch.update({"probe": Probe("probe"), "last": "gamma"})
+        expected = [("extract", "probe")]
+    with pytest.raises(NanaSQLiteValidationError, match="duplicate"):
+        hook.validate_batch_write(existing, batch)
+    assert events == [("extract", "a"), ("extract", "b"), *expected, ("compare", "alpha"), ("compare", "beta")]
+
+
+def test_indexed_unique_batch_retains_scalar_equality_and_extraction_errors():
+    hook = UniqueHook(lambda key, value: value, use_index=True)
+    nan = float("nan")
+    hook.validate_batch_write({}, {"a": nan, "b": nan})
+    with pytest.raises(NanaSQLiteValidationError, match="duplicate"):
+        hook.validate_batch_write({}, {"a": "first", "b": True, "c": 1})
+
+    def extract(key, value):
+        if key == "later":
+            raise RuntimeError("later extractor failed")
+        return value
+
+    hook = UniqueHook(extract, use_index=True)
+    with pytest.raises(RuntimeError, match="later extractor"):
+        hook.validate_batch_write({"existing": "same", "later": "value"}, {"new": "same"})
+
+
 class UserConfig(BaseModel):
     version: int
     data: str
