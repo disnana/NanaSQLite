@@ -311,14 +311,18 @@ def test_complete_mapping_with_evicting_cache(tmp_path, strategy, v2):
         assert db.to_dict() == expected
         assert db.get("missing") is None
         assert db.copy() == expected
+        snapshot = db.to_dict()
+        snapshot.clear()
+        assert db.to_dict() == expected
         assert db._cache.size <= 2
     with NanaSQLite(path) as reopened:
         assert reopened.to_dict() == expected
 
 
-def test_bounded_snapshot_includes_in_flight_and_newer_staging(tmp_path, monkeypatch):
+@pytest.mark.parametrize("chunk_size", [2, 2**100])
+def test_bounded_snapshot_includes_in_flight_and_newer_staging(tmp_path, monkeypatch, chunk_size):
     with NanaSQLite(str(tmp_path / "flush.db"), cache_strategy="lru", cache_size=1,
-                    v2_mode=True, flush_mode="manual") as db, db.table("child") as child:
+                    v2_mode=True, flush_mode="manual", v2_chunk_size=chunk_size) as db, db.table("child") as child:
         assert db.to_dict() == {}
         entered, resume = Event(), Event()
         process = db._v2_engine._process_kvs_chunk
@@ -340,6 +344,8 @@ def test_bounded_snapshot_includes_in_flight_and_newer_staging(tmp_path, monkeyp
         finally:
             resume.set()
         db.flush(wait=True, check_errors=True)
+        assert db.get_fresh("change") == 5
+        assert db.get_fresh("delete") is None
         assert child.to_dict() == {"other": 4}
 
 

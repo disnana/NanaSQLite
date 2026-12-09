@@ -555,31 +555,28 @@ class V2Engine:
             # Publish as flushing_buffer while the DB write is in flight.
             self._flushing_buffer = current_buffer
 
-        # We need to process KVS in chunks to avoid locking the DB for too long
-        kvs_items = list(current_buffer.items())
-        total_kvs = len(kvs_items)
-        chunk_size = self._max_chunk_size
-
-        if total_kvs > 0:
-            for i in range(0, total_kvs, chunk_size):
-                chunk = kvs_items[i : i + chunk_size]
-                # Create a localized transaction per chunk
+        # The detached buffer's keys are stable while concurrent writes go to
+        # staging. Materialize entries by transaction instead of copying the buffer.
+        kvs_items = iter(current_buffer.items())
+        chunk_size = min(self._max_chunk_size, len(current_buffer))
+        while chunk := list(itertools.islice(kvs_items, chunk_size)):
+            # Create a localized transaction per chunk
+            try:
                 try:
-                    try:
-                        self._process_kvs_chunk(chunk)
-                    except apsw.BusyError:
-                        time.sleep(0.005)
-                        self._process_kvs_chunk(chunk)
-                except apsw.BusyError as e:
-                    for item in chunk:
-                        self._add_to_dlq(f"KVS chunk remained busy: {e}", item)
-                except Exception as e:
-                    # If a chunk fails, we enter a recovery mode for that specific chunk
-                    logger.warning(
-                        "NanaSQLite v2 Engine: Chunk transaction failed, entering DLQ recovery. Error type: %s",
-                        type(e).__name__,
-                    )
-                    self._recover_chunk_via_dlq(chunk)
+                    self._process_kvs_chunk(chunk)
+                except apsw.BusyError:
+                    time.sleep(0.005)
+                    self._process_kvs_chunk(chunk)
+            except apsw.BusyError as e:
+                for item in chunk:
+                    self._add_to_dlq(f"KVS chunk remained busy: {e}", item)
+            except Exception as e:
+                # If a chunk fails, we enter a recovery mode for that specific chunk
+                logger.warning(
+                    "NanaSQLite v2 Engine: Chunk transaction failed, entering DLQ recovery. Error type: %s",
+                    type(e).__name__,
+                )
+                self._recover_chunk_via_dlq(chunk)
 
         # F-002 fix: all chunks have been committed (or sent to DLQ).
         # Clear the flushing buffer so stale entries do not shadow future reads.

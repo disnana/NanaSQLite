@@ -2606,6 +2606,10 @@ class NanaSQLite(MutableMapping):
 
     def to_dict(self) -> dict:
         """全データをPython dictとして取得"""
+        if self._use_cache_set:
+            self._check_connection()
+            # This read already returns a new dict independent of the cache.
+            return self._read_all_values()
         return dict(self._mapping_data())
 
     def copy(self) -> dict:
