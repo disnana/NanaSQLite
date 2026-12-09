@@ -1,9 +1,9 @@
-"""Compare end-to-end v2 flush and to_dict across two NanaSQLite source trees.
+"""Measure end-to-end v2 flush and to_dict using public APIs.
 
-Run using an environment with NanaSQLite's dependencies installed.
+Run with NanaSQLite's dependencies installed. Select a source tree with
+PYTHONPATH and run the same case in a fresh process per variant and round.
 
-    python scripts/benchmark_materialization.py \
-        --baseline /path/to/baseline/src --candidate src > results.json
+    PYTHONPATH=src PYTHONHASHSEED=0 python scripts/benchmark_materialization.py flush 100000
 """
 
 import argparse
@@ -13,21 +13,10 @@ import os
 import platform
 import sqlite3
 import statistics
-import subprocess
 import sys
 import tempfile
 import time
 import tracemalloc
-
-CASES = (
-    ("flush", 100),
-    ("flush", 10_000),
-    ("flush", 100_000),
-    ("bounded_snapshot", 100),
-    ("bounded_snapshot", 10_000),
-    ("bounded_snapshot", 100_000),
-    ("unbounded_snapshot", 10_000),
-)
 
 
 def measure(action, count, repetitions, memory):
@@ -102,63 +91,23 @@ def measure(action, count, repetitions, memory):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--baseline")
-    parser.add_argument("--candidate")
-    parser.add_argument("--worker", nargs=2)
-    parser.add_argument("--samples", type=int, default=3)
-    parser.add_argument("--rounds", type=int, default=3)
-    parser.add_argument("--memory", action="store_true")
+    parser.add_argument("action", choices=("flush", "bounded_snapshot", "unbounded_snapshot"))
+    parser.add_argument("rows", type=int)
+    parser.add_argument("--samples", type=int, default=4)
+    parser.add_argument("--memory", action="store_true", help="measure Python allocations separately from timing")
     args = parser.parse_args()
-    if args.worker:
-        action, count = args.worker
-        print(json.dumps(measure(action, int(count), args.samples, args.memory)))
-        return
-
-    if not args.baseline or not args.candidate:
-        parser.error("--baseline and --candidate are required")
-    if min(args.samples, args.rounds) < 1:
-        parser.error("--samples and --rounds must be positive")
-    variants = {"before": os.path.abspath(args.baseline), "after": os.path.abspath(args.candidate)}
-    result = {"python": sys.version, "platform": platform.platform(), "cases": []}
-    for action, count in CASES:
-        case = {"action": action, "count": count, "time": {"before": [], "after": []}, "memory": {}}
-        for round_index in range(args.rounds + 1):
-            order = list(variants)
-            if round_index % 2:
-                order.reverse()
-            memory = round_index == args.rounds
-            for variant in order:
-                env = {
-                    **os.environ,
-                    "PYTHONPATH": variants[variant],
-                    "PYTHONHASHSEED": "0",
-                    "NANASQLITE_SUPPRESS_MP_WARNING": "1",
-                }
-                command = [
-                    sys.executable,
-                    __file__,
-                    "--worker",
-                    action,
-                    str(count),
-                    "--samples",
-                    str(1 if memory else args.samples),
-                ]
-                if memory:
-                    command.append("--memory")
-                sample = json.loads(subprocess.check_output(command, env=env, timeout=120))
-                samples = sample.pop("samples")
-                assert os.path.commonpath([variants[variant], sample["module_path"]]) == variants[variant]
-                case.setdefault("environment", {})[variant] = sample
-                if memory:
-                    case["memory"][variant] = samples[0]["traced_peak_bytes"]
-                else:
-                    case["time"][variant].extend(samples)
-        for metric in ("wall_ns", "cpu_ns"):
-            case[f"median_{metric}"] = {
-                variant: statistics.median(row[metric] for row in case["time"][variant]) for variant in variants
-            }
-        print(action, count, case["median_wall_ns"], case["median_cpu_ns"], case["memory"], file=sys.stderr, flush=True)
-        result["cases"].append(case)
+    if min(args.samples, args.rows) < 1:
+        parser.error("rows and samples must be positive")
+    result = measure(args.action, args.rows, args.samples, args.memory)
+    result.update({
+        "python": sys.version,
+        "platform": platform.platform(),
+        "action": args.action,
+        "rows": args.rows,
+        "traced": args.memory,
+    })
+    for metric in ("wall_ns", "cpu_ns"):
+        result[f"median_{metric}"] = statistics.median(sample[metric] for sample in result["samples"])
     print(json.dumps(result, indent=2))
 
 
