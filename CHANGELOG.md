@@ -6,7 +6,7 @@
 
 ## 日本語
 
-### [1.7.1] - 未公開
+### [1.7.1] - 2026-12-09
 
 - `batch_update_partial()` は、行間検証が必要な場合にだけ受理済み行の辞書をコピーします。フックがない場合や行単位の検証だけの場合は、このコピーを省きます。
 - インデックス付き `UniqueHook` のバッチ検証で、組み込みの文字列は辞書で重複を照合します。ほかの型は従来と同じ順序で等価比較します。
@@ -1368,7 +1368,7 @@
 
 ## English
 
-### [1.7.1] - Unreleased
+### [1.7.1] - 2026-12-09
 
 - `batch_update_partial()` copies accepted rows only when a cross-row validator needs them. Batches without hooks and batches with per-row hooks avoid those copies.
 - Indexed `UniqueHook` uses dictionary lookups to check duplicate strings during batch validation. Other value types retain the existing comparison order.
