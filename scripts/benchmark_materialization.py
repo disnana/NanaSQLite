@@ -22,13 +22,19 @@ import tracemalloc
 def measure(action, count, repetitions, memory, page_size):
     import apsw
 
-    from nanasqlite import CheckHook, NanaSQLite
+    from nanasqlite import CheckHook, NanaSQLite, UniqueHook
     from nanasqlite.core import HAS_ORJSON
     from nanasqlite.core import __file__ as module_path
 
     values = {f"k{i:06d}": {"n": i, "text": "日本語" * 8} for i in range(count)}
     is_snapshot = action in ("bounded_snapshot", "unbounded_snapshot")
-    is_write = action in ("flush", "partial_write", "partial_check_hook")
+    is_write = action in ("flush", "partial_write", "partial_check_hook", "indexed_unique")
+    expected_values = values
+    if action == "indexed_unique":
+        for key, value in values.items():
+            value["email"] = f"{key}@test.example"
+        seed = {f"s{key}": {"email": f"s{key}@test.example"} for key in values}
+        expected_values = {**seed, **values}
     expected_pairs = sorted(values.items()) if action == "iter_items" else []
     rows = []
     checks = []
@@ -48,6 +54,10 @@ def measure(action, count, repetitions, memory, page_size):
                 options = {"cache_strategy": "lru", "cache_size": 64}
             elif action == "partial_check_hook":
                 options = {"hooks": [CheckHook(lambda key, value: value["n"] >= 0)]}
+            elif action == "indexed_unique":
+                with NanaSQLite(path) as writer:
+                    writer.batch_update(seed)
+                options = {"hooks": [UniqueHook("email", use_index=True)]}
             with NanaSQLite(path, **options) as db:
                 if action == "flush":
                     db.batch_update(values)
@@ -62,6 +72,8 @@ def measure(action, count, repetitions, memory, page_size):
                     db.flush(wait=True, check_errors=True)
                 elif is_snapshot:
                     snapshot = db.to_dict()
+                elif action == "indexed_unique":
+                    db.batch_update(values)
                 elif action == "iter_items":
                     expected = iter(expected_pairs)
                     for pair in db.iter_items(page_size):
@@ -81,14 +93,14 @@ def measure(action, count, repetitions, memory, page_size):
                 elif is_snapshot:
                     assert snapshot == values
                     del snapshot
-                elif is_write:
+                elif action in ("partial_write", "partial_check_hook"):
                     assert rejected == {}
                 checks.append({"journal": db.pragma("journal_mode"), "sync": db.pragma("synchronous")})
             if is_write:
                 with sqlite3.connect(path) as persisted:
                     actual = {key: json.loads(raw) for key, raw in persisted.execute("SELECT key, value FROM data")}
                 persisted.close()
-                assert actual == values
+                assert actual == expected_values
                 del actual
     assert all(value == checks[0] for value in checks)
     return {
@@ -104,7 +116,8 @@ def measure(action, count, repetitions, memory, page_size):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=(
-        "flush", "bounded_snapshot", "unbounded_snapshot", "partial_write", "partial_check_hook", "iter_items",
+        "flush", "bounded_snapshot", "unbounded_snapshot", "partial_write",
+        "partial_check_hook", "iter_items", "indexed_unique",
     ))
     parser.add_argument("rows", type=int)
     parser.add_argument("--samples", type=int, default=4)
