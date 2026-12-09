@@ -4,7 +4,7 @@ outline: [2, 3]
 
 # Changelog
 
-### [1.7.1] - Unreleased
+### [1.7.1] - 2026-12-09
 
 - `batch_update_partial()` copies accepted rows only when a cross-row validator needs them. Batches without hooks and batches with per-row hooks avoid those copies.
 - Indexed `UniqueHook` uses dictionary lookups to check duplicate strings during batch validation. Other value types retain the existing comparison order.
