@@ -24,6 +24,7 @@ from collections.abc import Callable, Iterator, MutableMapping
 from contextlib import nullcontext
 from dataclasses import dataclass
 from functools import lru_cache, wraps
+from types import MethodType
 from typing import TYPE_CHECKING, Any, Literal
 
 import apsw
@@ -54,6 +55,7 @@ from .exceptions import (
     NanaSQLiteTransactionError,
     NanaSQLiteValidationError,
 )
+from .hooks import BaseHook
 from .sql_utils import fast_validate_sql_chars, find_sql_functions, kvs_upsert_sql, sanitize_sql_for_function_scan
 from .v2_engine import V2Engine
 
@@ -75,6 +77,7 @@ logger = logging.getLogger(__name__)
 
 # Sentinel object for missing keys in DB
 _NOT_FOUND = object()
+_DEFAULT_BATCH_VALIDATOR = BaseHook.validate_batch_write
 
 # SQL literals to avoid duplication
 _BEGIN_IMMEDIATE = "BEGIN IMMEDIATE"
@@ -1463,13 +1466,15 @@ class NanaSQLite(MutableMapping):
                 rows = list(cursor)
             finally:
                 cursor.close()
-            result = []
-            for key, raw in rows:
+            # Release each serialized value as its decoded pair takes its place.
+            # The cursor is closed before any decoder or hook can run user code.
+            for index, (key, raw) in enumerate(rows):
                 value = self._deserialize(raw)
-                for hook in self._hooks:
-                    value = hook.after_read(self, key, value)
-                result.append((key, value))
-            return result
+                if self._hooks:
+                    for hook in self._hooks:
+                        value = hook.after_read(self, key, value)
+                rows[index] = (key, value)
+            return rows
 
     def _prepare_iteration(self) -> None:
         self._check_connection()
@@ -1498,6 +1503,7 @@ class NanaSQLite(MutableMapping):
             yield from page
             if len(page) < batch_size:
                 return
+            del page  # Release the consumed page before reading its successor.
 
     def _ensure_cached(self, key: str) -> bool:
         """
@@ -2333,14 +2339,24 @@ class NanaSQLite(MutableMapping):
                 old_values[key] = value
         return old_values
 
-    def _validate_batch_hooks(self, mapping: dict[str, Any]) -> None:
+    def _validate_batch_hooks(self, mapping: dict[str, Any], next_item: tuple[str, Any] | None = None) -> None:
         """Run optional cross-item validation hooks for an already transformed batch."""
         if not self._has_hooks:
             return
         for hook in self._hooks:
             validator = getattr(hook, "validate_batch_write", None)
-            if validator is not None:
-                validator(self, mapping)
+            if validator is None:
+                continue
+            if next_item is not None:
+                # Per-key hooks inherit a no-op here. Only build the partial
+                # prefix when a real batch validator needs its own snapshot.
+                if isinstance(validator, MethodType) and validator.__func__ is _DEFAULT_BATCH_VALIDATOR:
+                    continue
+                mapping = mapping.copy()
+                key, value = next_item
+                mapping[key] = value
+                next_item = None
+            validator(self, mapping)
 
     def _notify_batch_write_success(self, mapping: dict[str, Any], old_values: dict[str, Any]) -> None:
         """Notify hooks after a batch write has been accepted/committed."""
@@ -2503,10 +2519,9 @@ class NanaSQLite(MutableMapping):
             # Validate against values accepted earlier in this same partial
             # batch.  A failing key is isolated and does not invalidate the
             # other accepted entries.
-            candidate_mapping = dict(accepted_values)
-            candidate_mapping[key] = value
             try:
-                self._validate_batch_hooks(candidate_mapping)
+                if self._has_hooks:
+                    self._validate_batch_hooks(accepted_values, (key, value))
             except Exception as exc:  # pylint: disable=broad-exception-caught
                 failed[key] = self._format_key_validation_error_message(key, exc)
                 continue

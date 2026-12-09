@@ -12,7 +12,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from nanasqlite import NanaSQLite, V2Config
 from nanasqlite.exceptions import NanaSQLiteDatabaseError, NanaSQLiteValidationError
-from nanasqlite.hooks import UniqueHook
+from nanasqlite.hooks import BaseHook, UniqueHook
 from nanasqlite.utils import ExpirationMode, ExpiringDict
 
 
@@ -69,6 +69,40 @@ def test_unique_hook_batch_lifecycle_stays_in_sync(tmp_path):
             db.batch_update({"x": {"email": "same@example.test"}, "y": {"email": "same@example.test"}})
     finally:
         db.close()
+
+
+@pytest.mark.parametrize("v2", [False, True])
+def test_partial_batch_supplies_isolated_prefixes_to_current_validators(tmp_path, v2):
+    snapshots = []
+
+    class Validator(BaseHook):
+        def validate_batch_write(self, db, mapping):
+            snapshots.append(mapping)
+            if "rejected" in mapping:
+                raise ValueError("row rejected")
+
+    class Observer(BaseHook):
+        def validate_batch_write(self, db, mapping):
+            assert mapping is snapshots[-1]
+            mapping["seen"] = True
+
+    class InstallValidators(BaseHook):
+        def before_write(self, db, key, value):
+            if key == "b":
+                db.add_hook(Validator())
+                db.add_hook(Observer())
+            return value
+
+    with NanaSQLite(str(tmp_path / "partial.db"), hooks=[InstallValidators()], v2_mode=v2, flush_mode="manual") as db:
+        failed = db.batch_update_partial({"a": 1, "b": 2, "rejected": 3, "c": 4})
+        assert set(failed) == {"rejected"}
+        assert snapshots == [
+            {"a": 1, "b": 2, "seen": True},
+            {"a": 1, "b": 2, "rejected": 3},
+            {"a": 1, "b": 2, "c": 4, "seen": True},
+        ]
+        db.flush(wait=True, check_errors=True)
+        assert db.to_dict() == {"a": 1, "b": 2, "c": 4}
 
 
 def test_alter_table_default_rejects_arbitrary_objects(tmp_path):
