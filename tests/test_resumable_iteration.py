@@ -53,6 +53,7 @@ def test_resume_uses_sqlite_column_collation(tmp_path):
 
 class TrackingHook(BaseHook):
     def __init__(self):
+        super().__init__()
         self.keys = []
 
     def after_read(self, db, key, value):
