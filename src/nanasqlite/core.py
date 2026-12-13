@@ -55,7 +55,7 @@ from .exceptions import (
     NanaSQLiteTransactionError,
     NanaSQLiteValidationError,
 )
-from .hooks import BaseHook
+from .hooks import BaseHook, UniqueHook
 from .sql_utils import fast_validate_sql_chars, find_sql_functions, kvs_upsert_sql, sanitize_sql_for_function_scan
 from .v2_engine import V2Engine
 
@@ -2602,6 +2602,39 @@ class NanaSQLite(MutableMapping):
         with nullcontext() if self._v2_mode else self._acquire_lock():
             return self._batch_update_partial_impl(mapping)
 
+    def _partial_unique_state(self, mapping: dict[str, Any]) -> tuple[str, set[str]] | None:
+        """Snapshot existing string values once for simple insert-only partial imports.
+
+        The caller holds the V1 writer lock. Keep before_write and success callbacks
+        in their usual positions. Replacements, custom comparisons and transforms
+        need the full per-prefix validator because accepted keys can mask old values.
+        """
+        if (self._v2_mode or len(self._hooks) != 1 or type(mapping) is not dict or len(mapping) < 2
+                or self._cache_strategy_raw == CacheType.TTL or self._cache_persistence_ttl_raw):
+            return None
+        hook = self._hooks[0]
+        if (type(hook) is not UniqueHook or not hook.use_index or type(hook.field) is not str
+                or hook._key_regex is not None or hook._key_filter is not None):
+            return None
+        field = hook.field
+        if any(type(k) is not str or type(v) is not dict or type(v.get(field)) is not str for k, v in mapping.items()):
+            return None
+        occupied: set[str] = set()
+        try:
+            existing = self._mapping_data()
+        except Exception:
+            # Preserve per-key error reporting if the ordinary hook cannot read the table.
+            return None
+        for key, value in existing.items():
+            if type(key) is not str or key in mapping or type(value) is not dict:
+                return None
+            item = value.get(field)
+            if item is not None:
+                if type(item) is not str:
+                    return None
+                occupied.add(item)
+        return field, occupied
+
     def _batch_update_partial_impl(self, mapping: dict[str, Any]) -> dict[str, str]:
         if not mapping:
             return {}
@@ -2611,6 +2644,7 @@ class NanaSQLite(MutableMapping):
         params: list[tuple[str, str | bytes]] = []
         accepted_values: dict[str, Any] = {}
         failed: dict[str, str] = {}
+        unique = self._partial_unique_state(mapping) if self._has_hooks else None
 
         for key, original_value in mapping.items():
             value = original_value
@@ -2634,7 +2668,14 @@ class NanaSQLite(MutableMapping):
             # batch.  A failing key is isolated and does not invalidate the
             # other accepted entries.
             try:
-                if self._has_hooks:
+                if unique is not None:
+                    field, occupied = unique
+                    candidate = value[field]
+                    if candidate in occupied:
+                        raise NanaSQLiteValidationError("Unique constraint violation: duplicate value detected")
+                    # Only successfully serialized candidates reserve a value.
+                    occupied.add(candidate)
+                elif self._has_hooks:
                     self._validate_batch_hooks(accepted_values, (key, value))
             except Exception as exc:  # pylint: disable=broad-exception-caught
                 failed[key] = self._format_key_validation_error_message(key, exc)
