@@ -93,13 +93,6 @@ class _Admission:
                 "Another task owns this transaction. Use the opening task or a separate connection."
             )
 
-    async def drain(self, timeout: float | None, operation: str) -> None:
-        """Wait for accepted workers without cancelling them on timeout or cancellation."""
-        if self.active:
-            _, pending = await asyncio.wait(tuple(self.active), timeout=timeout)
-            if pending:
-                raise asyncio.TimeoutError(f"Timed out waiting for pending work before {operation}")
-
     async def run_owned(self, future: asyncio.Future) -> Any:
         """Drain the exclusive worker before delivering even repeated cancellation."""
         self.active.add(future)
@@ -515,6 +508,17 @@ class AsyncNanaSQLite:
             yield conn
         finally:
             pool.put(conn)
+
+    async def _drain_admitted(self, operation: str) -> None:
+        """Wait for accepted jobs before starting an exclusive operation."""
+        active = tuple(self._admission.active)
+        if not active:
+            return
+        # asyncio.wait leaves workers running on timeout or caller cancellation,
+        # including on Python 3.9 and 3.10 where asyncio.timeout is unavailable.
+        _, pending = await asyncio.wait(active, timeout=self._admission_timeout)
+        if pending:
+            raise asyncio.TimeoutError(f"Timed out waiting for pending work before {operation}")
 
     async def _run_in_executor(self, func, *args):
         """Bound submitted work; cancellation never frees a running worker slot.
@@ -1651,7 +1655,7 @@ class AsyncNanaSQLite:
 
         try:
             # Reserve first. Already accepted work must finish outside our transaction.
-            await admission.drain(self._admission_timeout, "BEGIN")
+            await self._drain_admitted("BEGIN")
             await self._run_in_executor(begin)
         except BaseException:
             if started:
@@ -2090,7 +2094,7 @@ class AsyncNanaSQLite:
         done = loop.create_future()
         admission.restore_done = done
         try:
-            await admission.drain(self._admission_timeout, "restore")
+            await self._drain_admitted("restore")
             await admission.run_owned(loop.run_in_executor(self._executor, self._restore_exclusive, source_path))
         finally:
             # If the rebuild failed, block parent and child operations even if

@@ -235,6 +235,7 @@ asyncio.run(main())
 - Keep `read_pool_size=0` for `:memory:` and temporary databases. RC2 can read from an empty, separate database. The fix raises `ValueError` before opening this configuration.
 - **On 1.8.0rc2**, pooled reads may return pre-restore rows. Close all clients, use a dedicated connection without a pool to restore, close it, and reopen the clients.
 - **With the fix**, close other clients and call `await db.arestore(path)` on the parent. Calling `db.sync_db.restore(...)` bypasses async pool management. Restore drains admitted parent and child work and closes the readers before replacing the database. It then rebuilds the pool. New requests during restore raise `NanaSQLiteTransactionError`.
+- Finish scans before restoring. An iterator can retain rows fetched from the old file. Start a new iterator after restore. Close handles to child tables absent from the backup and recreate those tables with `table()` only if needed.
 - An `admission_timeout` before submission leaves the database unchanged. Cancelling after submission waits for the worker. Check the result before retrying. If rebuilding the pool fails, close and reopen the client.
 
 ### 2. Use Batch Operations
