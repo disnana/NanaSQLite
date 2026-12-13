@@ -3269,12 +3269,6 @@ class NanaSQLite(MutableMapping):
                 except OSError as cleanup_err:
                     logger.warning("Failed to remove temporary backup file %r: %s", temp_path, cleanup_err)
 
-    def _iter_descendants(self) -> Iterator[NanaSQLite]:
-        for child in self._child_instances:
-            if not child._is_closed:
-                yield child
-                yield from child._iter_descendants()
-
     def restore(self, src_path: str) -> None:
         """
         バックアップファイルからデータベースをリストアする
@@ -3325,7 +3319,7 @@ class NanaSQLite(MutableMapping):
                     "Cannot restore while a transaction is in progress. Please commit or rollback first."
                 )
             # ロック内でスナップショットを取得し、table() と競合しないようにする
-            children = list(self._iter_descendants())
+            children = [table for table in self._open_tables() if table is not self]
             tmp_path = None
             source_conn = None
             temp_conn = None
