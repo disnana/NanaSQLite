@@ -318,7 +318,7 @@ print(f"Speed improvement: {elapsed_without / elapsed_with:.1f}x")
 
 ### Combined with Batch Operations
 
-`batch_update()` internally uses transactions, making it even faster.
+In V1, `batch_update`, `batch_update_partial` and `batch_delete` each start a transaction. Call them outside `db.transaction()`. If changes to multiple tables must commit together, use individual assignments or deletions in a single explicit transaction. Splitting input into separate batch calls limits memory but leaves earlier batches committed if a later call fails.
 
 ```python
 from nanasqlite import NanaSQLite

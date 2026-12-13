@@ -4,6 +4,11 @@ outline: [2, 3]
 
 # Changelog
 
+### Unreleased
+
+- Parent `arestore` now drains admitted work, closes the SQL read pool before replacing the file and reopens the readers. This fixes stale rows returned by `query`, `fetch_all` and other pooled reads after restore. See the [async guide](/en/async_guide.md) for the RC2 workaround.
+- Using a read pool with `:memory:` or an empty temporary path now raises `ValueError` at construction. Use `read_pool_size=0`. Clarified KV and SQL read routing and batch transaction boundaries.
+
 ### [1.8.0rc2] - 2026-12-13
 
 **Release candidate.** Back up databases from 1.7.1 or RC1. Use `python -m pip install "nanasqlite==1.8.0rc2"` in a separate environment. See [examples and upgrade checks](/en/rc2.md).

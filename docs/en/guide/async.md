@@ -198,25 +198,44 @@ async with AsyncNanaSQLite("mydata.db") as db:
 
 ## Performance Tips
 
-### 1. Thread Pool Optimization
+### 1. Bound concurrent work
 
-Adjust max_workers based on load:
+`max_workers` (default 5) caps worker threads. Writes on a single connection run in sequence. Try `max_pending_operations` to bound submitted and running jobs and cap the queue in the application as well. Compare throughput, rejected requests and end-to-end p95 and p99 separately for reads and writes. For multiple keys, consider `abatch_get` or `abatch_get_snapshot`.
+
+#### Use a read-only connection pool
+
+Try `read_pool_size` for overlapping SQL reads from a database file. The default 0 uses only the main connection. The parent's `query`, `query_with_pagination`, `fetch_one` and `fetch_all` can use the pool outside explicit transactions. `aget` uses the cache or main connection. Child tables and reads inside explicit transactions use the main connection. Each pool connection has a separate page cache.
 
 ```python
-# Low load application (default)
-async with AsyncNanaSQLite("mydata.db") as db:
-    pass
+import asyncio
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from nanasqlite import AsyncNanaSQLite
 
-# High load application (many concurrent connections)
-async with AsyncNanaSQLite("mydata.db", max_workers=20) as db:
-    # Efficiently handle 100 concurrent operations
-    results = await asyncio.gather(*[db.aget(f"key_{i}") for i in range(100)])
+
+async def main():
+    with TemporaryDirectory() as tmp:
+        path = str(Path(tmp) / "orders.db")
+        async with AsyncNanaSQLite(
+            path, max_workers=5, read_pool_size=2, max_pending_operations=8
+        ) as db:
+            await db.abatch_update({"order-1": 10, "order-2": 20})
+            results = await asyncio.gather(*(
+                db.query(columns=["key"], where="key = ?", parameters=(key,))
+                for key in ("order-1", "order-2")
+            ))
+            assert results == [[{"key": "order-1"}], [{"key": "order-2"}]]
+
+
+asyncio.run(main())
 ```
 
-**Recommended settings:**
-- **Development**: max_workers=5 (default)
-- **Production (medium)**: max_workers=10-15
-- **Production (large)**: max_workers=20-50
+#### Restore and in-memory databases
+
+- Keep `read_pool_size=0` for `:memory:` and temporary databases. RC2 can read from an empty, separate database. The fix raises `ValueError` before opening this configuration.
+- **On 1.8.0rc2**, pooled reads may return pre-restore rows. Close all clients, use a dedicated connection without a pool to restore, close it, and reopen the clients.
+- **With the fix**, close other clients and call `await db.arestore(path)` on the parent. Calling `db.sync_db.restore(...)` bypasses async pool management. Restore drains admitted parent and child work and closes the readers before replacing the database. It then rebuilds the pool. New requests during restore raise `NanaSQLiteTransactionError`.
+- An `admission_timeout` before submission leaves the database unchanged. Cancelling after submission waits for the worker. Check the result before retrying. If rebuilding the pool fails, close and reopen the client.
 
 ### 2. Use Batch Operations
 

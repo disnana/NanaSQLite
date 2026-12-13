@@ -6,6 +6,11 @@
 
 ## 日本語
 
+### 未リリース
+
+- 非同期の親で `arestore` するとき、受付済みの仕事を待ち、読み取りプールを閉じてから復元し、開き直します。復元前の行が `query`・`fetch_all` などに残る問題を修正しました。修正前の回避手順は[非同期ガイド](docs/site/async_guide.md)にあります。
+- `:memory:` や空の一時パスと読み取りプールを組み合わせた場合、作成時に `ValueError` を返します。`read_pool_size=0` を使ってください。KV 読み取りと SQL 読み取りの使い分け、バッチの確定単位を補足しました。
+
 ### [1.8.0rc2] - 2026-12-13
 
 **リリース候補**。安定版 1.7.1 や RC1 の DB はバックアップしてから、別環境で `python -m pip install "nanasqlite==1.8.0rc2"` を実行してください。[使い分けと移行例](docs/site/rc2.md)もご確認ください。
@@ -1422,6 +1427,11 @@
 
 
 ## English
+
+### Unreleased
+
+- Parent `arestore` now drains admitted work, closes the SQL read pool before replacing the file and reopens the readers. This fixes stale rows returned by `query`, `fetch_all` and other pooled reads after restore. See the [async guide](docs/site/en/async_guide.md) for the RC2 workaround.
+- Using a read pool with `:memory:` or an empty temporary path now raises `ValueError` at construction. Use `read_pool_size=0`. Clarified KV and SQL read routing and batch transaction boundaries.
 
 ### [1.8.0rc2] - 2026-12-13
 

@@ -336,7 +336,7 @@ print(f"速度向上: {elapsed_without / elapsed_with:.1f}倍")
 
 ### バッチ操作との組み合わせ
 
-`batch_update()`は内部的にトランザクションを使用しているため、さらに高速です。
+V1 の `batch_update`・`batch_update_partial`・`batch_delete` はそれぞれ内部で取引を開始するため、`db.transaction()` の外で使います。複数テーブルの変更を同時に確定する場合は一つの明示的な取引の中で個別の代入や削除を行います。小さなバッチに分けるとメモリを節約できますが、後続のバッチが失敗しても先に確定した分は残ります。
 
 ```python
 from nanasqlite import NanaSQLite
