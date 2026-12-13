@@ -347,6 +347,14 @@ class V2Config:
             raise ValueError("max_dlq_size must be None or a positive integer")
 
 
+class _ConnectionState:
+    """One transaction and a weak registry of caches per shared SQLite connection."""
+
+    def __init__(self) -> None:
+        self.owner: NanaSQLite | None = None
+        self.tables: weakref.WeakSet[NanaSQLite] = weakref.WeakSet()
+
+
 class _TimedLockContext:
     """
     PERF-04: Lightweight context manager for timed RLock acquisition.
@@ -761,9 +769,8 @@ class NanaSQLite(MutableMapping):
             "JULIANDAY",
         }
 
-        # トランザクション状態管理
-        self._in_transaction: bool = False  # トランザクション中かどうか
-        self._transaction_depth: int = 0  # ネストレベル（警告用）
+        # Keep grandchildren visible even when their intermediate wrapper is collected.
+        self._connection_state: _ConnectionState = kwargs.get("_shared_state") or _ConnectionState()
 
         # 子インスタンスの追跡（リソース管理用）
         self._child_instances = weakref.WeakSet()  # WeakSetによる弱参照追跡（死んだ参照は自動的にクリーンアップ）
@@ -837,6 +844,34 @@ class NanaSQLite(MutableMapping):
         # 一括ロード
         if bulk_load:
             self.load_all()
+        self._connection_state.tables.add(self)
+
+    def _open_tables(self) -> list[NanaSQLite]:
+        """Return all live wrappers, including this one, with the shared lock held."""
+        return [table for table in self._connection_state.tables if not table._is_closed and not table._parent_closed]
+
+    def _invalidate_transaction_caches(self) -> None:
+        tables = self._open_tables()
+        for table in tables:
+            table.clear_cache()
+        for table in tables:
+            table._invalidate_hook_indexes()
+
+    def _would_close_transaction(self) -> bool:
+        """Permit a temporary child to close inside its parent's transaction."""
+        if not self._in_transaction:
+            return False
+        if self._is_connection_owner or self._connection_state.owner is self:
+            return True
+        return any(child._would_close_transaction() for child in self._child_instances)
+
+    @property
+    def _in_transaction(self) -> bool:
+        return self._connection_state.owner is not None
+
+    @_in_transaction.setter
+    def _in_transaction(self, active: bool) -> None:
+        self._connection_state.owner = self if active else None
 
     def _apply_optimizations(self, cache_size_mb: int = 64) -> None:
         """
@@ -2202,6 +2237,7 @@ class NanaSQLite(MutableMapping):
         with self._acquire_lock():
             cursor = self._connection.cursor()
             owns_transaction = not self._in_transaction
+            started = False
             previous_busy_timeout = None
             if owns_transaction:
                 timeout_row = cursor.execute("PRAGMA busy_timeout").fetchone()
@@ -2212,6 +2248,7 @@ class NanaSQLite(MutableMapping):
             try:
                 if owns_transaction:
                     cursor.execute(_BEGIN_IMMEDIATE)
+                    started = True
                 row = cursor.execute(self._sql_kv_select, (key,)).fetchone()
                 old_value = _NOT_FOUND if row is None else self._deserialize(row[0])
                 value = transform(old_value)
@@ -2222,8 +2259,8 @@ class NanaSQLite(MutableMapping):
                 cursor.execute(self._sql_kv_insert, (key, serialized))
                 if owns_transaction:
                     cursor.execute("COMMIT")
-            except Exception:
-                if owns_transaction:
+            except BaseException:
+                if started and not self._connection.getautocommit():
                     try:
                         cursor.execute("ROLLBACK")
                     except apsw.Error:
@@ -2263,6 +2300,8 @@ class NanaSQLite(MutableMapping):
     ) -> Any:
         """Atomically increment a numeric value or a top-level numeric dict field.
 
+        Join an explicit transaction on the same connection, including a parent's.
+        親子が共有する接続で明示トランザクション中は、その取引に参加します。
         A missing key or field raises ``KeyError`` unless ``default`` is given.
         Boolean and non-finite numeric values are rejected.
         """
@@ -2278,7 +2317,9 @@ class NanaSQLite(MutableMapping):
         return self._atomic_transform(key, transform)
 
     def patch(self, key: str, changes: dict[str, Any], *, create: bool = False) -> Any:
-        """Atomically apply a shallow dictionary merge and return the stored value."""
+        """Apply a shallow merge, joining any explicit transaction on this connection.
+        親子で共有中の取引があれば、その中で辞書を更新し結果を返します。
+        """
 
         def transform(current: Any) -> dict[str, Any]:
             try:
@@ -2758,19 +2799,23 @@ class NanaSQLite(MutableMapping):
                 # executemany用のタプルリストを作成
                 params = [(key,) for key in keys]
                 cursor.executemany(self._sql_kv_delete, params)
-                # キャッシュ更新
-                if self._lru_mode:
-                    for key in keys:
-                        self._cache.delete(key)
-                else:
-                    # PERF-25: batch pop + single set.update() instead of per-key operations.
-                    for key in keys:
-                        self._data.pop(key, None)
-                    self._remember_absences(keys)
                 cursor.execute("COMMIT")
-            except Exception:
-                cursor.execute("ROLLBACK")
+            except BaseException:
+                try:
+                    if not self._connection.getautocommit():
+                        self._connection.execute("ROLLBACK")
+                finally:
+                    self.clear_cache()
+                    self._invalidate_hook_indexes()
                 raise
+            # A busy COMMIT can still fail after every DELETE has succeeded.
+            if self._lru_mode:
+                for key in keys:
+                    self._cache.delete(key)
+            else:
+                for key in keys:
+                    self._data.pop(key, None)
+                self._remember_absences(keys)
             self._notify_batch_delete_success(old_values)
 
     def to_dict(self) -> dict:
@@ -3163,7 +3208,7 @@ class NanaSQLite(MutableMapping):
         if self._is_closed:
             return  # 既に閉じられている場合は何もしない
 
-        if self._in_transaction:
+        if self._would_close_transaction():
             raise NanaSQLiteTransactionError(
                 "Cannot close connection while transaction is in progress. Please commit or rollback first."
             )
@@ -4511,6 +4556,8 @@ class NanaSQLite(MutableMapping):
     def begin_transaction(self) -> None:
         """
         トランザクションを開始
+        親子テーブルで一つの取引を共有し、開始元だけが確定・取消できます。
+        All tables on this connection participate. Only the opening wrapper can end it.
 
         Note:
             SQLiteはネストされたトランザクションをサポートしていません。
@@ -4538,26 +4585,26 @@ class NanaSQLite(MutableMapping):
                 "The V2 Engine automatically manages transactional flushing."
             )
 
-        if self._in_transaction:
-            raise NanaSQLiteTransactionError(
-                "Transaction already in progress. "
-                "SQLite does not support nested transactions. "
-                "Please commit or rollback the current transaction first."
-            )
-
         try:
-            # PERF-26: bypass the full execute() dispatch (v2 check, _check_connection
-            # duplication, try/except wrap) and use the lock + connection directly.
-            # BUG-03 fix: update _in_transaction INSIDE the lock so the Python-level
-            # guard stays in sync with the SQLite transaction state atomically.
             with self._acquire_lock():
-                self._connection.execute("BEGIN IMMEDIATE")
+                if self._in_transaction or not self._connection.getautocommit():
+                    raise NanaSQLiteTransactionError(
+                        "Transaction already in progress. Please commit or rollback the current transaction first."
+                    )
+                self._connection.execute(_BEGIN_IMMEDIATE)
                 self._in_transaction = True
-                self._transaction_depth = 1
         except apsw.Error as e:
             raise NanaSQLiteDatabaseError(
                 f"Failed to begin transaction: {e}", original_error=e
             ) from e
+
+    def _require_transaction_owner(self) -> None:
+        if not self._in_transaction:
+            raise NanaSQLiteTransactionError(
+                "No transaction in progress. Call begin_transaction() first or use the transaction() context manager."
+            )
+        if self._connection_state.owner is not self:
+            raise NanaSQLiteTransactionError("End the transaction on the table that started it.")
 
     def commit(self) -> None:
         """
@@ -4570,20 +4617,18 @@ class NanaSQLite(MutableMapping):
         """
         self._check_connection()
 
-        if not self._in_transaction:
-            raise NanaSQLiteTransactionError(
-                "No transaction in progress. Call begin_transaction() first or use the transaction() context manager."
-            )
-
         try:
-            # PERF-26: bypass the full execute() dispatch for these simple control statements.
-            # QUAL-03 fix: update _in_transaction INSIDE the lock for atomicity.
             with self._acquire_lock():
-                self._connection.execute("COMMIT")
+                self._require_transaction_owner()
+                try:
+                    self._connection.execute("COMMIT")
+                except BaseException:
+                    if self._connection.getautocommit():
+                        self._in_transaction = False
+                        self._invalidate_transaction_caches()
+                    raise
                 self._in_transaction = False
-                self._transaction_depth = 0
         except apsw.Error as e:
-            # コミット失敗時は状態を維持（ロールバックが必要）
             raise NanaSQLiteDatabaseError(
                 f"Failed to commit transaction: {e}", original_error=e
             ) from e
@@ -4591,6 +4636,8 @@ class NanaSQLite(MutableMapping):
     def rollback(self) -> None:
         """
         トランザクションをロールバック
+        接続を共有する全テーブルのキャッシュとフック索引を失効させます。
+        Invalidate cached reads and hook indexes on all tables sharing this connection.
 
         Raises:
             NanaSQLiteTransactionError: トランザクション外でロールバックを試みた場合
@@ -4599,33 +4646,25 @@ class NanaSQLite(MutableMapping):
         """
         self._check_connection()
 
-        if not self._in_transaction:
-            raise NanaSQLiteTransactionError(
-                "No transaction in progress. Call begin_transaction() first or use the transaction() context manager."
-            )
-
         try:
-            # PERF-26: bypass the full execute() dispatch for these simple control statements.
-            # QUAL-03 fix: update _in_transaction INSIDE the lock for atomicity.
             with self._acquire_lock():
-                self._connection.execute("ROLLBACK")
-                self._in_transaction = False
-                self._transaction_depth = 0
-                self.clear_cache()
-                self._invalidate_hook_indexes()
+                self._require_transaction_owner()
+                try:
+                    self._connection.execute("ROLLBACK")
+                finally:
+                    # Preserve ownership if SQLite still needs an explicit rollback.
+                    if self._connection.getautocommit():
+                        self._in_transaction = False
+                    self._invalidate_transaction_caches()
         except apsw.Error as e:
-            # ロールバック失敗は深刻なので状態をリセット
-            self._in_transaction = False
-            self._transaction_depth = 0
-            self.clear_cache()
-            self._invalidate_hook_indexes()
             raise NanaSQLiteDatabaseError(
                 f"Failed to rollback transaction: {e}", original_error=e
             ) from e
 
     def in_transaction(self) -> bool:
         """
-        現在トランザクション中かどうかを返す
+        この接続の親子いずれかが明示トランザクション中かを返します。
+        Return whether any table on this connection has an explicit transaction.
 
         Returns:
             bool: トランザクション中の場合True
@@ -4912,6 +4951,7 @@ class NanaSQLite(MutableMapping):
                 cache_consistency=self._cache_consistency,
                 _shared_connection=self._connection,
                 _shared_lock=self._lock,
+                _shared_state=self._connection_state,
                 _shared_v2_engine=self._v2_engine,
             )
 
@@ -4951,7 +4991,12 @@ class _TransactionContext:
 
     def __exit__(self, exc_type, exc_val, exc_tb):
         if exc_type is None:
-            self.db.commit()
+            try:
+                self.db.commit()
+            except BaseException:
+                if self.db._connection_state.owner is self.db:
+                    self.db.rollback()
+                raise
         else:
             self.db.rollback()
         return False
