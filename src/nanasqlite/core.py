@@ -1438,7 +1438,7 @@ class NanaSQLite(MutableMapping):
         with self._acquire_lock():
             version = (
                 self._connection.execute("PRAGMA data_version").fetchone()[0],
-                self._connection.total_changes(),
+                self._connection.totalchanges(),  # Name shared by APSW 3.40 and current versions.
                 self._connection.getautocommit(),
             )
             # Do not reuse transactional cache entries: a shared wrapper may
@@ -1893,8 +1893,8 @@ class NanaSQLite(MutableMapping):
         """
         複数のキーを一度に取得（効率的な一括ロード）
 
-        1回の `SELECT IN (...)` クエリで複数のキーをDBから取得する。
-        取得した値は自動的にキャッシュに保存される。
+        キャッシュなどで解決できないキーを分割し、必要な分だけ DB に問い合わせる。
+        取得した値はキャッシュに保存される。同一時点の値が必要なら batch_get_snapshot を使う。
 
         Args:
             keys: 取得するキーのリスト
@@ -2006,6 +2006,96 @@ class NanaSQLite(MutableMapping):
                 results[key] = val
 
         return results
+
+    def batch_get_snapshot(
+        self, keys: list[str], *, require_all: bool = False, chunk_size: int = _BATCH_GET_CHUNK_SIZE
+    ) -> dict[str, Any]:
+        """最初の読み取り時点で確定済みの値を、キャッシュに触れず一括取得する。
+
+        分割しても読み取り時点は共通。欠損キーは省き、JSON null は None として返す。
+        require_all=True では入力順で最初の欠損キーに対して KeyError を送出する。
+        chunk_size は 1〜900。接続の変数上限が小さければ自動的に縮小する。
+        即時書き込みの V1 用で、TTL、フック、既存トランザクションとは併用できない。
+        """
+        return self._read_snapshot(keys, chunk_size, values=True, require_all=require_all)
+
+    def batch_contains_snapshot(
+        self, keys: list[str], *, chunk_size: int = _BATCH_GET_CHUNK_SIZE
+    ) -> dict[str, bool]:
+        """値を読み出したり復号したりせず、各キーの存在を同一時点で判定する。
+
+        欠損は False、JSON null を含む保存済みキーは True。重複は一つにまとめる。
+        制約と chunk_size の扱いは batch_get_snapshot と同じ。
+        """
+        return self._read_snapshot(keys, chunk_size, values=False, require_all=False)
+
+    def _read_snapshot(
+        self, keys: list[str], chunk_size: int, *, values: bool, require_all: bool
+    ) -> dict[str, Any]:
+        # Freeze the request before checking it. A later mutation must not change
+        # subsequent chunks or the order in which missing keys are reported.
+        if not isinstance(keys, list):
+            raise NanaSQLiteValidationError("keys must be a list of strings")
+        requested = tuple(keys)
+        if not all(isinstance(key, str) for key in requested):
+            raise NanaSQLiteValidationError("keys must be a list of strings")
+        if not isinstance(require_all, bool):
+            raise NanaSQLiteValidationError("require_all must be a bool")
+        if isinstance(chunk_size, bool) or not isinstance(chunk_size, int) or not 1 <= chunk_size <= _BATCH_GET_CHUNK_SIZE:
+            raise NanaSQLiteValidationError(f"chunk_size must be an integer in 1..{_BATCH_GET_CHUNK_SIZE}")
+
+        result: dict[str, Any] = {}
+        with self._acquire_lock():
+            self._check_connection()
+            if self._v2_mode or self._memory_first or self._has_hooks:
+                raise NanaSQLiteValidationError("Snapshot reads require immediate V1 writes without hooks")
+            if self._cache_strategy_raw == CacheType.TTL or self._cache_persistence_ttl_raw:
+                raise NanaSQLiteValidationError("Snapshot reads do not support TTL")
+            conn = self._connection
+            if self._in_transaction or not conn.getautocommit() or conn.txn_state() != apsw.SQLITE_TXN_NONE:
+                raise NanaSQLiteTransactionError("Snapshot reads require an idle connection")
+            size = min(chunk_size, conn.limit(apsw.SQLITE_LIMIT_VARIABLE_NUMBER))
+            if size < 1:
+                raise NanaSQLiteValidationError("The connection must allow at least one SQL variable")
+            if not requested:
+                return {}
+
+            # transaction() reserves a writer. DEFERRED starts a read snapshot
+            # only on the first SELECT, without taking the WAL writer slot.
+            columns = "key, value" if values else "key"
+            conn.execute("BEGIN DEFERRED")
+            try:
+                cursor = conn.cursor()
+                try:
+                    for start in range(0, len(requested), size):
+                        chunk = requested[start : start + size]
+                        marks = _BATCH_GET_FULL_PLACEHOLDERS[: 2 * len(chunk) - 1]
+                        sql = f"SELECT {columns} FROM {self._safe_table} WHERE key IN ({marks})"  # nosec B608
+                        cursor.execute(sql, chunk)
+                        if values:
+                            result.update(cursor)
+                        else:
+                            for (key,) in cursor:
+                                result[key] = True
+                finally:
+                    cursor.close()
+            finally:
+                if not conn.getautocommit():
+                    conn.execute("ROLLBACK")
+
+        # Release the reader before running custom decoders or decryption.
+        if not values:
+            for key in requested:
+                result.setdefault(key, False)
+        else:
+            if require_all:
+                for key in requested:
+                    if key not in result:
+                        raise KeyError(key)
+            decode = self._bulk_decoder()
+            for key, raw in result.items():
+                result[key] = decode(raw)
+        return result
 
     def pop(self, key: str, *args) -> Any:
         """dict.pop(key[, default])"""

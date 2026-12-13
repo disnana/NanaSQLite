@@ -50,6 +50,7 @@ from .compat import (
     validkit_validate as validkit_validate,  # noqa: F401
 )
 from .core import (
+    _BATCH_GET_CHUNK_SIZE,
     _UNSET,
     IDENTIFIER_PATTERN,
     NanaSQLite,
@@ -991,6 +992,28 @@ class AsyncNanaSQLite:
         if cache_hit:
             return results
         return await self._run_in_executor(self._db.batch_get, keys)
+
+    async def abatch_get_snapshot(
+        self, keys: list[str], *, require_all: bool = False, chunk_size: int = _BATCH_GET_CHUNK_SIZE
+    ) -> dict[str, Any]:
+        """batch_get_snapshot と同じ読み取りを一つのワーカーで行う。
+
+        キャンセルしても実行中の処理は終了まで接続と実行枠を利用できる。
+        """
+        # The caller may reuse the list while waiting for admission or after cancellation.
+        keys = list.copy(keys) if isinstance(keys, list) else keys
+        await self._ensure_initialized()
+        read = functools.partial(self._db.batch_get_snapshot, require_all=require_all, chunk_size=chunk_size)
+        return await self._run_in_executor(read, keys)
+
+    async def abatch_contains_snapshot(
+        self, keys: list[str], *, chunk_size: int = _BATCH_GET_CHUNK_SIZE
+    ) -> dict[str, bool]:
+        """batch_contains_snapshot と同じ存在判定を一つのワーカーで行う。"""
+        keys = list.copy(keys) if isinstance(keys, list) else keys
+        await self._ensure_initialized()
+        read = functools.partial(self._db.batch_contains_snapshot, chunk_size=chunk_size)
+        return await self._run_in_executor(read, keys)
 
     # ==================== Async Pydantic Support ====================
 
