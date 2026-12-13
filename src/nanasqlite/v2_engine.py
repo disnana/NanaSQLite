@@ -78,6 +78,7 @@ class StrictTask:
     on_success: Callable | None = field(compare=False, default=None)
     on_error: Callable[[Exception], None] | None = field(compare=False, default=None)
     queued_at: float = field(compare=False, default_factory=time.monotonic)
+    returning_rows: list[tuple] | None = field(compare=False, default=None)
 
 
 @dataclass
@@ -442,6 +443,7 @@ class V2Engine:
         priority: int = 10,
         on_success: Callable | None = None,
         on_error: Callable[[Exception], None] | None = None,
+        returning_rows: list[tuple] | None = None,
     ) -> None:
         """
         Enqueue a strict ordering task (raw SQL or strict insert/delete).
@@ -455,6 +457,7 @@ class V2Engine:
             parameters=parameters,
             on_success=on_success,
             on_error=on_error,
+            returning_rows=returning_rows,
         )
         with self._staging_lock:
             self._check_running()
@@ -685,6 +688,9 @@ class V2Engine:
                             cursor.execute(task.sql, task.parameters)
                         else:
                             cursor.execute(task.sql)
+                        if task.returning_rows is not None:
+                            # Finish RETURNING before COMMIT. Replace rows on DLQ retry.
+                            task.returning_rows[:] = cursor.fetchall()
                     elif task.task_type == TASK_EXECUTEMANY:
                         cursor.executemany(task.sql, task.parameters)  # type: ignore
 

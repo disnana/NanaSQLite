@@ -25,7 +25,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass
 from functools import lru_cache, wraps
 from types import MethodType
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, overload
 
 import apsw
 
@@ -84,6 +84,7 @@ _BEGIN_IMMEDIATE = "BEGIN IMMEDIATE"
 _NEGATIVE_CACHE_LIMIT = 4096
 _BATCH_GET_CHUNK_SIZE = 900
 _BATCH_GET_FULL_PLACEHOLDERS = ",".join("?" for _ in range(_BATCH_GET_CHUNK_SIZE))
+_SNAPSHOT_VALUES = ",".join("(?)" for _ in range(_BATCH_GET_CHUNK_SIZE))
 _JSON_PATH_STEP = re.compile(r'\.(?:"(?:[^"\\]|\\.)*"|[^".\[][^.\[]*)|\[(?:[0-9]+|#(?:-[0-9]+)?)\]', re.DOTALL)
 
 
@@ -1553,6 +1554,41 @@ class NanaSQLite(MutableMapping):
                 return
             del page  # Release the consumed page before reading its successor.
 
+    @staticmethod
+    def _validate_key_page(batch_size: int, after_key: str | None) -> None:
+        if isinstance(batch_size, bool) or not isinstance(batch_size, int) or not 1 <= batch_size < 2**63:
+            raise NanaSQLiteValidationError("batch_size must be a positive SQLite integer")
+        if after_key is not None and not isinstance(after_key, str):
+            raise NanaSQLiteValidationError("after_key must be a string or None")
+
+    def _iter_keys_page(self, after: str | None, batch_size: int) -> list[str]:
+        with self._acquire_lock():
+            self._check_connection()
+            sql = f"SELECT key FROM {self._safe_table}"  # nosec B608
+            params: tuple = (batch_size,)
+            if after is not None:
+                sql += " WHERE key > ?"
+                params = (after, batch_size)
+            return [row[0] for row in self._connection.execute(sql + " ORDER BY key LIMIT ?", params)]
+
+    def iter_keys(self, batch_size: int = 1000, *, after_key: str | None = None) -> Iterator[str]:
+        """Yield persisted keys in ascending pages, starting strictly after after_key.
+
+        保存済みキーを昇順で分割走査します。after_key 自体は含みません。
+        値の復号・フック・キャッシュ登録を省き、後のページには更新が反映され得ます。
+        Like iter_items, flushes v2 first. Each page can see later commits.
+        No values are decoded and no cursor or connection lock survives a yield.
+        """
+        self._validate_key_page(batch_size, after_key)
+        self._prepare_iteration()
+        while True:
+            page = self._iter_keys_page(after_key, batch_size)
+            yield from page
+            if len(page) < batch_size:
+                return
+            after_key = page[-1]
+            del page
+
     def _ensure_cached(self, key: str) -> bool:
         """
         キーがキャッシュにない場合、DBから読み込む（遅延ロード）
@@ -2064,6 +2100,8 @@ class NanaSQLite(MutableMapping):
         require_all=True では入力順で最初の欠損キーに対して KeyError を送出する。
         chunk_size は 1〜900。接続の変数上限が小さければ自動的に縮小する。
         即時書き込みの V1 用で、TTL、フック、既存トランザクションとは併用できない。
+        NOCASE 等で保存時と表記が異なる場合も、入力されたキーの表記を保ちます。
+        A single committed view, keyed by the original requested spellings even with NOCASE.
         """
         return self._read_snapshot(keys, chunk_size, values=True, require_all=require_all)
 
@@ -2073,13 +2111,46 @@ class NanaSQLite(MutableMapping):
         """値を読み出したり復号したりせず、各キーの存在を同一時点で判定する。
 
         欠損は False、JSON null を含む保存済みキーは True。重複は一つにまとめる。
-        制約と chunk_size の扱いは batch_get_snapshot と同じ。
+        制約、キーの表記、chunk_size の扱いは batch_get_snapshot と同じ。
+        Return presence for each requested spelling without fetching or decoding values.
         """
         return self._read_snapshot(keys, chunk_size, values=False, require_all=False)
 
+    def count_present(self, keys: list[str], *, chunk_size: int = _BATCH_GET_CHUNK_SIZE) -> int:
+        """Count distinct requested strings that exist at one SQLite snapshot.
+
+        同じ入力文字列は分割をまたいでも一度だけ数え、保存済み null も含めます。
+        存在確認と同じ制約で、値のデコードと結果辞書の作成を省きます。
+        Stored null counts as present. Distinct input spellings count separately even under NOCASE.
+        Uses the same limits as batch_contains_snapshot.
+        """
+        return self._read_snapshot(keys, chunk_size, values=False, require_all=False, count_only=True)
+
+    def _idle_v1_connection(self) -> apsw.Connection:
+        """Check under the connection lock before owning a read or write boundary."""
+        self._check_connection()
+        if self._v2_mode or self._memory_first or self._has_hooks:
+            raise NanaSQLiteValidationError("This operation requires immediate V1 writes without hooks")
+        if self._cache_strategy_raw == CacheType.TTL or self._cache_persistence_ttl_raw:
+            raise NanaSQLiteValidationError("This operation does not support TTL")
+        conn = self._connection
+        if self._in_transaction or not conn.getautocommit() or conn.txn_state() != apsw.SQLITE_TXN_NONE:
+            raise NanaSQLiteTransactionError("This operation requires an idle connection")
+        return conn
+
+    @overload
     def _read_snapshot(
-        self, keys: list[str], chunk_size: int, *, values: bool, require_all: bool
-    ) -> dict[str, Any]:
+        self, keys: list[str], chunk_size: int, *, values: bool, require_all: bool, count_only: Literal[True]
+    ) -> int: ...
+
+    @overload
+    def _read_snapshot(
+        self, keys: list[str], chunk_size: int, *, values: bool, require_all: bool, count_only: Literal[False] = False
+    ) -> dict[str, Any]: ...
+
+    def _read_snapshot(
+        self, keys: list[str], chunk_size: int, *, values: bool, require_all: bool, count_only: bool = False
+    ) -> dict[str, Any] | int:
         # Freeze the request before checking it. A later mutation must not change
         # subsequent chunks or the order in which missing keys are reported.
         if not isinstance(keys, list):
@@ -2092,25 +2163,24 @@ class NanaSQLite(MutableMapping):
         if isinstance(chunk_size, bool) or not isinstance(chunk_size, int) or not 1 <= chunk_size <= _BATCH_GET_CHUNK_SIZE:
             raise NanaSQLiteValidationError(f"chunk_size must be an integer in 1..{_BATCH_GET_CHUNK_SIZE}")
 
+        if count_only:
+            # Deduplicate before chunking, matching sum(batch_contains_snapshot(...).values()).
+            requested = tuple(dict.fromkeys(requested))
         result: dict[str, Any] = {}
+        count = 0
         with self._acquire_lock():
-            self._check_connection()
-            if self._v2_mode or self._memory_first or self._has_hooks:
-                raise NanaSQLiteValidationError("Snapshot reads require immediate V1 writes without hooks")
-            if self._cache_strategy_raw == CacheType.TTL or self._cache_persistence_ttl_raw:
-                raise NanaSQLiteValidationError("Snapshot reads do not support TTL")
-            conn = self._connection
-            if self._in_transaction or not conn.getautocommit() or conn.txn_state() != apsw.SQLITE_TXN_NONE:
-                raise NanaSQLiteTransactionError("Snapshot reads require an idle connection")
+            conn = self._idle_v1_connection()
             size = min(chunk_size, conn.limit(apsw.SQLITE_LIMIT_VARIABLE_NUMBER))
             if size < 1:
                 raise NanaSQLiteValidationError("The connection must allow at least one SQL variable")
             if not requested:
-                return {}
+                return 0 if count_only else {}
 
             # transaction() reserves a writer. DEFERRED starts a read snapshot
             # only on the first SELECT, without taking the WAL writer slot.
-            columns = "key, value" if values else "key"
+            # The left operand keeps the stored key's SQLite collation. Project
+            # the requested spelling so NOCASE never manufactures extra keys.
+            columns = "count(*)" if count_only else ("req.column1, kv.value" if values else "req.column1")
             try:
                 # BEGIN can be interrupted after SQLite disables autocommit.
                 conn.execute("BEGIN DEFERRED")
@@ -2118,10 +2188,18 @@ class NanaSQLite(MutableMapping):
                 try:
                     for start in range(0, len(requested), size):
                         chunk = requested[start : start + size]
-                        marks = _BATCH_GET_FULL_PLACEHOLDERS[: 2 * len(chunk) - 1]
-                        sql = f"SELECT {columns} FROM {self._safe_table} WHERE key IN ({marks})"  # nosec B608
+                        if values and len(chunk) > 1:
+                            # A repeated key must not copy a large value for every occurrence.
+                            chunk = tuple(dict.fromkeys(chunk))
+                        marks = _SNAPSHOT_VALUES[: 4 * len(chunk) - 1]
+                        sql = (  # nosec B608
+                            f"SELECT {columns} FROM (VALUES {marks}) AS req "
+                            f"CROSS JOIN {self._safe_table} AS kv WHERE kv.key = req.column1"
+                        )
                         cursor.execute(sql, chunk)
-                        if values:
+                        if count_only:
+                            count += next(cursor)[0]
+                        elif values:
                             result.update(cursor)
                         else:
                             for (key,) in cursor:
@@ -2140,6 +2218,8 @@ class NanaSQLite(MutableMapping):
                         raise
 
         # Release the reader before running custom decoders or decryption.
+        if count_only:
+            return count
         if not values:
             for key in requested:
                 result.setdefault(key, False)
@@ -2152,6 +2232,49 @@ class NanaSQLite(MutableMapping):
             for key, raw in result.items():
                 result[key] = decode(raw)
         return result
+
+    def put_if_absent(self, key: str, value: Any) -> bool:
+        """Insert a missing key atomically. Return True only for a new row.
+
+        キーが存在しないときだけ保存し、登録できた場合に True を返します。
+        保存済み null も上書きしません。既存キーでも候補値は事前にシリアライズします。
+        Requires idle immediate v1 without TTL or hooks. Stored null counts as present.
+        The candidate must be serializable even on conflict. Other constraints still apply.
+        """
+        if not isinstance(key, str):
+            raise NanaSQLiteValidationError("key must be a string")
+        with self._acquire_lock():
+            conn = self._idle_v1_connection()
+            serialized = self._serialize(value)
+            # Use SQLite's own conflict decision even for cached absences. A
+            # simultaneous writer can hold the write lock briefly, as in increment().
+            sql = (  # nosec B608
+                f"INSERT OR ABORT INTO {self._safe_table} (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO NOTHING"
+            )
+            timeout = conn.execute("PRAGMA busy_timeout").fetchone()[0]
+            if not timeout:
+                timeout_ms = 5000 if self._lock_timeout is None else max(1, int(self._lock_timeout * 1000))
+                conn.execute(f"PRAGMA busy_timeout = {timeout_ms}")
+            try:
+                conn.execute(sql, (key, serialized))
+                inserted = bool(conn.changes())
+            finally:
+                if not timeout:
+                    try:
+                        conn.execute("PRAGMA busy_timeout = 0")
+                    except apsw.Error as exc:
+                        logger.warning("Failed to restore SQLite busy_timeout after put_if_absent: %s", exc)
+            if inserted:
+                self._update_cache(key, value)
+            else:
+                # A different connection may have won after a cached miss, or
+                # replaced a cached value. Read it from SQLite on next access.
+                self._cache.invalidate(key)
+                if not self._lru_mode:
+                    self._absent_keys.discard(key)
+                self._all_loaded = False
+            return inserted
 
     def pop(self, key: str, *args) -> Any:
         """dict.pop(key[, default])"""
@@ -3406,6 +3529,8 @@ class NanaSQLite(MutableMapping):
         sql: str,
         parameters: tuple | None,
         capture: Callable[[], Any],
+        *,
+        returning_rows: list[tuple] | None = None,
     ) -> Any:
         """Execute SQL and read connection-local state while it is protected.
 
@@ -3440,6 +3565,7 @@ class NanaSQLite(MutableMapping):
                 parameters=parameters,
                 on_success=_on_success,
                 on_error=_on_error,
+                returning_rows=returning_rows,
             )
             event.wait()
             if exception:
@@ -3451,10 +3577,9 @@ class NanaSQLite(MutableMapping):
 
         try:
             with self._acquire_lock():
-                if parameters is None:
-                    self._connection.execute(sql)
-                else:
-                    self._connection.execute(sql, parameters)
+                cursor = self._connection.execute(sql) if parameters is None else self._connection.execute(sql, parameters)
+                if returning_rows is not None:
+                    returning_rows.extend(cursor.fetchall())
                 return capture()
         except apsw.Error as error:
             raise NanaSQLiteDatabaseError(f"Failed to execute SQL: {error}", original_error=error) from error
@@ -3656,6 +3781,16 @@ class NanaSQLite(MutableMapping):
         )
         self.execute(sql)
 
+    @staticmethod
+    def _query_rows(cursor: apsw.Cursor) -> list[dict[str, Any]]:
+        # PRAGMA table_info omits generated columns, including ones in the
+        # middle of SELECT *. The prepared SELECT defines the mapping.
+        try:
+            names = [column[0] for column in cursor.getdescription()]
+        except apsw.ExecutionCompleteError:
+            return []
+        return [dict(zip(names, row)) for row in cursor]
+
     def query(
         self,
         table_name: str | None = None,
@@ -3738,7 +3873,6 @@ class NanaSQLite(MutableMapping):
         # カラム指定
         if columns is None:
             columns_sql = "*"
-            # カラム名は後でPRAGMAから取得
         else:
             # 識別子（カラム名のみ）の場合はサニタイズ、式の場合はそのまま（バリデーション済み）
             safe_cols = []
@@ -3768,23 +3902,7 @@ class NanaSQLite(MutableMapping):
         if limit is not None:
             sql += f" LIMIT {limit}"
 
-        # 実行
-        cursor = self.execute(sql, parameters)
-
-        # カラム名取得
-        if columns is None:
-            # 全カラムの場合、テーブル情報から取得
-            pragma_cursor = self.execute(f"PRAGMA table_info({safe_table_name})")
-            col_names = [row[1] for row in pragma_cursor]
-        else:
-            col_names = self._extract_column_aliases(columns)
-
-        # 結果をdictのリストに変換
-        results = []
-        for row in cursor:
-            results.append(dict(zip(col_names, row)))
-
-        return results
+        return self._query_rows(self.execute(sql, parameters))
 
     def table_exists(self, table_name: str) -> bool:
         """
@@ -3939,12 +4057,13 @@ class NanaSQLite(MutableMapping):
             table_name: テーブル名（Noneの場合は全インデックス）
 
         Returns:
-            インデックス情報のリスト
+            name、table、sql を含む辞書のリスト。
+            List explicit indexes with name, table and sql across all or one table.
 
         Example:
             >>> indexes = db.list_indexes("users")
             >>> for idx in indexes:
-            ...     print(f"{idx['name']}: {idx['columns']}")
+            ...     print(f"{idx['name']}: {idx['sql']}")
         """
         if table_name:
             cursor = self.execute(
@@ -4045,6 +4164,20 @@ class NanaSQLite(MutableMapping):
         sql = f"DELETE FROM {safe_table_name} WHERE {where}"  # nosec
         return int(self._execute_and_capture(sql, parameters, self._connection.changes))
 
+    def _returning_rowid(self, safe_table: str) -> str:
+        """Choose an unshadowed rowid alias or NULL for tables without an accessible rowid."""
+        with self._acquire_lock():
+            self._check_connection()
+            # table_list includes attached schemas. TEMP has name precedence.
+            tables = self._connection.execute(f"PRAGMA table_list({safe_table})").fetchall()
+            if not tables:
+                return "NULL"
+            target = next((row for row in tables if row[0] == "temp"), tables[0])
+            if target[4] or target[2] == "view":
+                return "NULL"
+            columns = {row[1].lower() for row in self._connection.execute(f"PRAGMA table_xinfo({safe_table})")}
+            return next((alias for alias in ("rowid", "_rowid_", "oid") if alias not in columns), "NULL")
+
     def upsert(self, table_name: str | Any = None, data: Any = None, conflict_columns: list[str] | None = None) -> int | None:
         """
         INSERT OR REPLACE の簡易版（upsert）
@@ -4057,7 +4190,9 @@ class NanaSQLite(MutableMapping):
                               キー/値のペア指定時は無視されます。
 
         Returns:
-            挿入/更新されたROWID。v2モードでのキー/値ペア指定時はNone。
+            挿入・更新した行の ROWID。変更なしは 0、行 ID が参照できない表と KV 保存は None。
+            Returns the affected rowid before AFTER triggers, 0 for no change, or None for KV writes
+            and tables without an accessible rowid.
 
         Example:
             >>> # テーブル指定（標準）
@@ -4111,29 +4246,21 @@ class NanaSQLite(MutableMapping):
                 if col not in conflict_columns
             ]
 
-            if update_items:
-                update_clause = ", ".join(update_items)
-            else:
-                # 全カラムが競合カラムの場合は、何もしない（既存データを保持）
-                sql = f"INSERT INTO {safe_table_name} ({columns_sql}) VALUES ({placeholders}) "  # nosec
-                sql += f"ON CONFLICT({conflict_cols_sql}) DO NOTHING"  # nosec
-                changes, rowid = self._execute_and_capture(
-                    sql,
-                    tuple(values),
-                    lambda: (self._connection.changes(), self._connection.last_insert_rowid()),
-                )
-                # When DO NOTHING is triggered, no row is inserted, return 0.
-                if changes == 0:
-                    return 0
-                return int(rowid)
-
+            action = "DO UPDATE SET " + ", ".join(update_items) if update_items else "DO NOTHING"
             sql = f"INSERT INTO {safe_table_name} ({columns_sql}) VALUES ({placeholders}) "  # nosec
-            sql += f"ON CONFLICT({conflict_cols_sql}) DO UPDATE SET {update_clause}"  # nosec
+            sql += f"ON CONFLICT({conflict_cols_sql}) {action}"
         else:
-            # INSERT OR REPLACE
             sql = f"INSERT OR REPLACE INTO {safe_table_name} ({columns_sql}) VALUES ({placeholders})"  # nosec
 
-        return int(self._execute_and_capture(sql, tuple(values), self._connection.last_insert_rowid))
+        # last_insert_rowid() would point at a different row after DO UPDATE.
+        # Consume RETURNING before commit, including in the v2 strict lane.
+        rows: list[tuple] = []
+        return self._execute_and_capture(
+            sql + " RETURNING " + self._returning_rowid(safe_table_name),
+            tuple(values),
+            lambda: rows[0][0] if rows else 0,
+            returning_rows=rows,
+        )
 
     def count(
         self,
@@ -4334,24 +4461,11 @@ class NanaSQLite(MutableMapping):
             sql += f" LIMIT {limit}"
 
         if offset is not None:
+            if limit is None:
+                sql += " LIMIT -1"
             sql += f" OFFSET {offset}"
 
-        # 実行
-        cursor = self.execute(sql, parameters)
-
-        # カラム名取得
-        if columns is None:
-            pragma_cursor = self.execute(f"PRAGMA table_info({safe_table_name})")
-            col_names = [row[1] for row in pragma_cursor]
-        else:
-            col_names = self._extract_column_aliases(columns)
-
-        # 結果をdictのリストに変換
-        results = []
-        for row in cursor:
-            results.append(dict(zip(col_names, row)))
-
-        return results
+        return self._query_rows(self.execute(sql, parameters))
 
     # ==================== Utility Functions ====================
 
@@ -4408,7 +4522,8 @@ class NanaSQLite(MutableMapping):
 
     def import_from_dict_list(self, table_name: str, data_list: list[dict]) -> int:
         """
-        dictのリストからテーブルに一括挿入
+        辞書のリストを一括登録。列集合が異なる場合は保存前に拒否し、列順の違いは許可します。
+        Insert dictionaries with the same non-empty set of columns in any order.
 
         Args:
             table_name: テーブル名
@@ -4429,18 +4544,28 @@ class NanaSQLite(MutableMapping):
 
         safe_table_name = self._sanitize_identifier(table_name)
 
-        # 最初のdictからカラム名を取得
-        columns = list(data_list[0].keys())
+        # Validate the whole batch before the first insert. Otherwise the
+        # first dictionary would silently discard later columns or add NULL.
+        first = data_list[0]
+        if not isinstance(first, dict) or not first:
+            raise NanaSQLiteValidationError("Each row must be a non-empty dictionary")
+        fields = first.keys()
+        if not all(isinstance(name, str) for name in fields):
+            raise NanaSQLiteValidationError("Column names must be strings")
+        for index, row in enumerate(data_list, start=1):
+            if not isinstance(row, dict) or row.keys() != fields:
+                raise NanaSQLiteValidationError(f"Row {index} must have the same columns as the first row")
+        columns = list(fields)
         safe_columns = [self._sanitize_identifier(col) for col in columns]
+        # SQLite silently drops a repeated assignment such as name and "NAME".
+        # Like SQLite, fold ASCII only. Unicode identifiers remain case sensitive.
+        if len({column.encode().lower() for column in safe_columns}) != len(safe_columns):
+            raise NanaSQLiteValidationError("Column names must be distinct SQLite identifiers")
         placeholders = ", ".join(["?"] * len(columns))
         columns_sql = ", ".join(safe_columns)
         sql = f"INSERT INTO {safe_table_name} ({columns_sql}) VALUES ({placeholders})"  # nosec
 
-        # 各dictから値を抽出
-        parameters_list = []
-        for data in data_list:
-            values = [data.get(col) for col in columns]
-            parameters_list.append(tuple(values))
+        parameters_list = [tuple(row[col] for col in columns) for row in data_list]
 
         self.execute_many(sql, parameters_list)
         return len(data_list)
@@ -4754,19 +4879,16 @@ class NanaSQLite(MutableMapping):
         self.execute(f"CREATE INDEX IF NOT EXISTS {name} ON {self._safe_table} ({index_columns})")
         return name
 
-    def find_by(self, path: str, value: str | int | float | None, *, limit: int = 100) -> list[str]:
-        """Find keys by scalar JSON value in key order.
-
-        Booleans match only JSON booleans. Integer and real values compare numerically.
-        None matches JSON null and missing paths. Non-finite filters are rejected.
-        Reads SQLite rows visible to this connection.
-        Call flush(wait=True, check_errors=True) first to include buffered writes.
-        """
+    def _json_search(
+        self, path: str, value: str | int | float | None, limit: int, after_key: str | None, *, items: bool
+    ) -> list[tuple]:
         self._check_connection()
+        if after_key is not None and not isinstance(after_key, str):
+            raise NanaSQLiteValidationError("after_key must be a string or None")
         path_literal = self._json_path_literal(path)
         expression = f"json_extract(value, {path_literal})"
-        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
-            raise NanaSQLiteValidationError("limit must be a non-negative integer")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 0 <= limit < 2**63:
+            raise NanaSQLiteValidationError("limit must be a non-negative integer in the SQLite range")
         if value is not None and not isinstance(value, (str, int, float)):
             raise NanaSQLiteValidationError("value must be a scalar JSON value")
         predicate = f"{expression} IS ?"
@@ -4783,12 +4905,48 @@ class NanaSQLite(MutableMapping):
                 raise NanaSQLiteValidationError("value must be finite")
             if value in (0, 1):
                 predicate += f" AND json_type(value, {path_literal}) IN ('integer', 'real')"
-        sql = f"SELECT key FROM {self._safe_table} WHERE {predicate} ORDER BY key LIMIT ?"  # nosec B608
+        params: tuple = (value, limit)
+        if after_key is not None:
+            predicate += " AND key > ?"
+            params = (value, after_key, limit)
+        columns = "key, value" if items else "key"
+        sql = f"SELECT {columns} FROM {self._safe_table} WHERE {predicate} ORDER BY key LIMIT ?"  # nosec B608
         try:
             with self._acquire_lock():
-                return [key for (key,) in self._connection.execute(sql, (value, limit))]
+                conn = self._idle_v1_connection() if items else self._connection
+                return conn.execute(sql, params).fetchall()
         except (apsw.Error, OverflowError, TypeError) as exc:
             raise NanaSQLiteDatabaseError("JSON field search failed", exc) from exc
+
+    def find_by(
+        self, path: str, value: str | int | float | None, *, limit: int = 100, after_key: str | None = None
+    ) -> list[str]:
+        """Find keys by scalar JSON value in key order, strictly after after_key.
+
+        JSON のスカラー値で検索し、after_key を除く続きのキーを昇順で返します。
+        None は JSON null とパス欠損の両方に一致し、真偽値と数値は区別します。
+        Booleans match only JSON booleans. Integer and real values compare numerically.
+        None matches JSON null and missing paths. Non-finite filters are rejected.
+        Reads SQLite rows visible to this connection.
+        Call flush(wait=True, check_errors=True) first to include buffered writes.
+        """
+        return [key for (key,) in self._json_search(path, value, limit, after_key, items=False)]
+
+    def find_items_by(
+        self, path: str, value: str | int | float | None, *, limit: int = 100, after_key: str | None = None
+    ) -> list[tuple[str, Any]]:
+        """Filter and read one page of plaintext JSON documents in one SELECT.
+
+        find_by と同じ条件で、キーと文書の組をキー昇順で取得します。
+        次ページは最後のキーを after_key に指定します。ページ間の更新は見えます。
+        Pass the last key as the exclusive after_key to resume in ascending order.
+        Each page sees its own snapshot. Requires idle immediate v1 without TTL or hooks.
+        """
+        rows = self._json_search(path, value, limit, after_key, items=True)
+        decode = self._bulk_decoder()
+        for index, (key, raw) in enumerate(rows):
+            rows[index] = (key, decode(raw))
+        return rows
 
     @classmethod
     def _table_instance_registry_key(cls, db_path: str, safe_table: str) -> tuple[str, str]:

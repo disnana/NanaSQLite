@@ -549,6 +549,24 @@ class AsyncNanaSQLite:
                 return
             del item, page  # Release the consumed page before the next executor call.
 
+    async def aiter_keys(self, batch_size: int = 1000, *, after_key: str | None = None) -> AsyncIterator[str]:
+        """Read persisted keys one page at a time, strictly after after_key.
+
+        保存済みキーを昇順で分割取得し、ページを返す前に接続を解放します。
+        Later pages may see new commits. Values are never decoded.
+        """
+        NanaSQLite._validate_key_page(batch_size, after_key)
+        await self._ensure_initialized()
+        await self._run_in_executor(self._db._prepare_iteration)
+        while True:
+            page = await self._run_in_executor(self._db._iter_keys_page, after_key, batch_size)
+            for key in page:
+                yield key
+            if len(page) < batch_size:
+                return
+            after_key = page[-1]
+            del page
+
     def _try_get_unbounded_cache_hit(self, key: str, default: Any = None) -> tuple[bool, Any]:
         """Return a cached unbounded value without crossing the executor boundary."""
         db = self._db
@@ -855,32 +873,6 @@ class AsyncNanaSQLite:
         await self._ensure_initialized()
         return await self._run_in_executor(self._db.setdefault, key, default)
 
-    async def aupsert(
-        self,
-        table_name: str | None = None,
-        data: dict[str, Any] | Any | None = None,
-        *,
-        conflict_columns: list[str] | None = None,
-    ) -> None:
-        """
-        非同期でUPSERT（存在すれば更新、なければ挿入）を実行します。
-
-        Args:
-            table_name: テーブル名（またはv2互換モード時のキー）
-            data: 挿入・更新するデータ（またはv2互換モード時の値）
-            conflict_columns: 重複判定に使用するカラム名のリスト
-
-        Example:
-            >>> await db.aupsert("users", {"id": 1, "name": "Alice"})
-            >>> await db.aupsert("user:1", {"name": "Nana"})
-        """
-        await self._ensure_initialized()
-        func = functools.partial(self._db.upsert, table_name, data, conflict_columns=conflict_columns)
-        return await self._run_in_executor(func)
-
-    # Alias for consistency
-    upsert = aupsert
-
     # ==================== Async Special Methods ====================
 
     async def load_all(self) -> None:
@@ -1078,6 +1070,24 @@ class AsyncNanaSQLite:
         read = functools.partial(self._db.batch_contains_snapshot, chunk_size=chunk_size)
         return await self._run_in_executor(read, keys)
 
+    async def acount_present(self, keys: list[str], *, chunk_size: int = _BATCH_GET_CHUNK_SIZE) -> int:
+        """Count distinct present keys at one snapshot without decoding values.
+
+        1 時点で存在する入力キーの種類数を、デコードなしで数えます。
+        """
+        keys = list.copy(keys) if isinstance(keys, list) else keys
+        await self._ensure_initialized()
+        read = functools.partial(self._db.count_present, chunk_size=chunk_size)
+        return await self._run_in_executor(read, keys)
+
+    async def aput_if_absent(self, key: str, value: Any) -> bool:
+        """Insert only if absent. Cancellation after submission cannot undo a write.
+
+        キーが未登録なら保存します。投入後のキャンセルで書き込みは取り消せません。
+        """
+        await self._ensure_initialized()
+        return await self._run_in_executor(self._db.put_if_absent, key, value)
+
     # ==================== Async Pydantic Support ====================
 
     async def set_model(self, key: str, model: Any) -> None:
@@ -1252,10 +1262,28 @@ class AsyncNanaSQLite:
             functools.partial(self._db.create_json_index, path, order_by_key=order_by_key, include_type=include_type)
         )
 
-    async def find_by(self, path: str, value: str | int | float | None, *, limit: int = 100) -> list[str]:
-        """Find keys by scalar JSON value in committed rows."""
+    async def find_by(
+        self, path: str, value: str | int | float | None, *, limit: int = 100, after_key: str | None = None
+    ) -> list[str]:
+        """Find matching keys in ascending order after an optional exclusive boundary.
+
+        JSON のスカラー値で絞り込み、指定キーより後のキーを昇順で返します。
+        """
         await self._ensure_initialized()
-        return await self._run_in_executor(functools.partial(self._db.find_by, path, value, limit=limit))
+        run = functools.partial(self._db.find_by, path, value, limit=limit, after_key=after_key)
+        return await self._run_in_executor(run)
+
+    async def find_items_by(
+        self, path: str, value: str | int | float | None, *, limit: int = 100, after_key: str | None = None
+    ) -> list[tuple[str, Any]]:
+        """Filter and read one ordered page of plaintext JSON in a single worker.
+
+        平文 JSON の絞り込みと文書取得を 1 回の SELECT で行います。
+        Each page sees its own snapshot. Resume strictly after the last key.
+        """
+        await self._ensure_initialized()
+        run = functools.partial(self._db.find_items_by, path, value, limit=limit, after_key=after_key)
+        return await self._run_in_executor(run)
 
     async def query(
         self,
@@ -2029,15 +2057,17 @@ class AsyncNanaSQLite:
         await self._ensure_initialized()
         return await self._run_in_executor(self._db.get_table_schema, table_name)
 
-    async def alist_indexes(self, table_name: str | None = None) -> list[str]:
+    async def alist_indexes(self, table_name: str | None = None) -> list[dict[str, Any]]:
         """
-        非同期でテーブルのインデックス一覧を取得します。
+        非同期で明示的なインデックス一覧を取得します。
+        List explicit indexes across all tables unless a table name is supplied.
 
         Args:
-            table_name: 対象のテーブル名（Noneの場合は自身のテーブル）
+            table_name: 対象のテーブル名（Noneの場合は全テーブル）
 
         Returns:
-            インデックス名のリスト
+            name、table、sql を含む辞書のリスト。
+            A list of dictionaries containing name, table and sql.
         """
         await self._ensure_initialized()
         return await self._run_in_executor(self._db.list_indexes, table_name)
@@ -2066,11 +2096,14 @@ class AsyncNanaSQLite:
             conflict_columns: 競合判定に使用するカラム（Noneの場合はINSERT OR REPLACE）
 
         Returns:
-            挿入/更新されたROWID。キー/値ペア指定時はNone。
+            挿入・更新した行の ROWID。変更なしは 0、行 ID が参照できない表と KV 保存は None。
+            Returns the affected rowid before AFTER triggers, 0 for no change, or None for KV writes
+            and tables without an accessible rowid.
         """
         await self._ensure_initialized()
         return await self._run_in_executor(self._db.upsert, table_name, data, conflict_columns)
 
+    upsert = aupsert
     acreate_table = create_table
     acreate_index = create_index
     aquery = query
@@ -2155,6 +2188,8 @@ class AsyncNanaSQLite:
         if limit is not None:
             sql += f" LIMIT {limit}"
         if offset is not None:
+            if limit is None:
+                sql += " LIMIT -1"
             sql += f" OFFSET {offset}"
 
         # Match the synchronous query's write-back barrier before using the pool.
@@ -2165,27 +2200,15 @@ class AsyncNanaSQLite:
                 cursor = conn.cursor()
                 cursor.execute(sql, parameters)
 
-                # Column name extraction using cursor metadata (robust against AS alias parsing issues)
-                try:
-                    description = cursor.getdescription()
-                    col_names = [col_info[0] for col_info in description]
-                except apsw.ExecutionCompleteError:
-                    # Fallback for zero-row results (e.g., limit=0)
-                    if columns is None:
-                        # Get column names from table metadata
-                        p_cursor = conn.cursor()
-                        p_cursor.execute(f"PRAGMA table_info({target_table})")
-                        col_names = [row[1] for row in p_cursor]
-                    else:
-                        # Extract aliases from provided columns list
-                        col_names = NanaSQLite._extract_column_aliases(columns)
-
-                # Convert to dict list
-                return [dict(zip(col_names, row)) for row in cursor]
+                return NanaSQLite._query_rows(cursor)
         except apsw.Error as e:
             raise NanaSQLiteDatabaseError(f"Failed to execute query: {e}", original_error=e) from e
 
     get = aget
+    count_present = acount_present
+    put_if_absent = aput_if_absent
+    iter_keys = aiter_keys
+    afind_items_by = find_items_by
     contains = acontains
     keys = akeys
     values = avalues
