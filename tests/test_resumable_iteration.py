@@ -77,7 +77,8 @@ def test_encrypted_child_scan_decodes_only_requested_page_without_filling_cache(
             child["d"] = 40
             assert list(stream) == [("c", 3), ("d", 40)]
             assert hook.keys == ["b", "c", "d"]
-            assert not child.is_cached("b") and not child.is_cached("c")
+            assert not child.is_cached("b")
+            assert not child.is_cached("c")
 
 
 def test_value_scan_ignores_stale_cache_and_does_not_replace_it(tmp_path):
@@ -126,10 +127,12 @@ async def test_async_child_both_spellings_and_early_close(tmp_path):
 async def test_async_invalid_boundary_and_existing_size_error():
     async with AsyncNanaSQLite(":memory:") as db:
         for scan in (db.aiter_items, db.aiter_values):
+            bad_key = scan(after_key=0)
             with pytest.raises(NanaSQLiteValidationError, match="after_key"):
-                await scan(after_key=0).__anext__()
+                await bad_key.__anext__()
+            bad_size = scan(False)
             with pytest.raises(ValueError, match="batch_size"):
-                await scan(False).__anext__()
+                await bad_size.__anext__()
 
 
 async def test_buffered_async_values_still_check_transaction_ownership(tmp_path):
@@ -138,6 +141,7 @@ async def test_buffered_async_values_still_check_transaction_ownership(tmp_path)
         async with db.transaction():
             stream = db.aiter_values(2, after_key="")
             assert await stream.__anext__() == 1
+            peer = asyncio.create_task(stream.__anext__())
             with pytest.raises(NanaSQLiteTransactionError):
-                await asyncio.create_task(stream.__anext__())
+                await peer
             await stream.aclose()

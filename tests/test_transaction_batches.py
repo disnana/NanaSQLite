@@ -32,15 +32,19 @@ def test_batches_share_commit_and_stay_invisible_until_then(tmp_path, cache):
                 rejected = child.batch_update_partial({"bad": object(), "first": 3})
                 root.batch_delete(["old", "q", "missing"])
                 assert list(rejected) == ["bad"]
-                assert child["first"] == 3 and root["p"] == 1
-                assert "q" not in root and "old" not in root
+                assert child["first"] == 3
+                assert root["p"] == 1
+                assert "q" not in root
+                assert "old" not in root
                 assert outside.get_fresh("first") is None
-                assert other.get_fresh("old") == 11 and other.get_fresh("p") is None
+                assert other.get_fresh("old") == 11
+                assert other.get_fresh("p") is None
                 with pytest.raises(NanaSQLiteTransactionError):
                     root.commit()
                 with pytest.raises(NanaSQLiteTransactionError):
                     child.begin_transaction()
-            assert other.get_fresh("p") == 1 and other.get_fresh("old") is None
+            assert other.get_fresh("p") == 1
+            assert other.get_fresh("old") is None
             assert outside.get_fresh("first") == 3
     with NanaSQLite(path) as root, root.table("orders") as orders:
         assert root.to_dict() == {"p": 1}
@@ -61,7 +65,8 @@ def test_rollback_discards_cache_absences_and_partial_unique_index_changes():
         assert "existing" not in root
         root.rollback()
         assert child.to_dict() == {"a": {"email": "old"}}
-        assert root["existing"] == 1 and "c" not in child
+        assert root["existing"] == 1
+        assert "c" not in child
         child["after"] = {"email": "new"}
         with pytest.raises(NanaSQLiteValidationError):
             child["dupe"] = {"email": "old"}
@@ -92,8 +97,10 @@ def test_trigger_failure_unwinds_just_the_batch_and_keeps_earlier_work(operation
             child.batch_update({"accepted": 4})
             with pytest.raises(apsw.ConstraintError, match="blocked"):
                 batch(child, operation)
-            assert db.in_transaction() and child.in_transaction()
-            assert not db.is_cached("earlier") and not child.is_cached("accepted")
+            assert db.in_transaction()
+            assert child.in_transaction()
+            assert not db.is_cached("earlier")
+            assert not child.is_cached("accepted")
             assert db.get_fresh("earlier") == 1
             assert child.to_dict() == {"accepted": 4, "first": 1, "stop": 2}
             child.batch_update({"after": 5})
@@ -121,11 +128,13 @@ def test_raw_transaction_rejected_before_hooks_and_left_intact(operation):
         try:
             with pytest.raises(NanaSQLiteTransactionError, match="unmanaged"):
                 batch(child, operation)
-            assert not calls and not db._connection.getautocommit()
+            assert not calls
+            assert not db._connection.getautocommit()
             assert db.get_fresh("earlier") == 42
         finally:
             db.execute("ROLLBACK")
-        assert db.get_fresh("earlier") is None and child.get_fresh("first") == 1
+        assert db.get_fresh("earlier") is None
+        assert child.get_fresh("first") == 1
 
 
 @pytest.mark.parametrize("operation", OPERATIONS)
@@ -147,7 +156,8 @@ def test_failed_callback_reverts_nested_child_effects(operation):
             db.batch_update({"before": 7})
             with pytest.raises(RuntimeError, match="hook failed"):
                 batch(child, operation)
-            assert "nested" not in db and child["first"] == 1
+            assert "nested" not in db
+            assert child["first"] == 1
         assert db.to_dict() == {"before": 7}
         assert child.to_dict() == {"first": 1}
 
@@ -178,7 +188,8 @@ def test_database_rollback_requires_cleanup_before_next_write():
         with pytest.raises(apsw.ConstraintError, match="whole transaction"), db.transaction():
             child["earlier"] = 1
             db.batch_update({"first": 1, "stop": 2})
-        assert "earlier" not in child and not db.in_transaction()
+        assert "earlier" not in child
+        assert not db.in_transaction()
 
         child.begin_transaction()
         child["pending"] = 1
@@ -189,7 +200,9 @@ def test_database_rollback_requires_cleanup_before_next_write():
             with pytest.raises(NanaSQLiteTransactionError):
                 op()
         child.rollback()
-        assert not db.in_transaction() and not child.to_dict() and not db.to_dict()
+        assert not db.in_transaction()
+        assert not child.to_dict()
+        assert not db.to_dict()
         db.batch_update({"new": 3})
         assert db["new"] == 3
 
@@ -205,14 +218,19 @@ async def test_async_batch_ownership_and_rollback(tmp_path):
             errors = await child.abatch_update_partial({"b": 2, "bad": object()})
             assert list(errors) == ["bad"]
             await child.abatch_delete(["old"])
+            peer = asyncio.create_task(child.abatch_update({"peer": 3}))
             with pytest.raises(NanaSQLiteTransactionError):
-                await asyncio.create_task(child.abatch_update({"peer": 3}))
+                await peer
             assert await db.fetch_one("SELECT value FROM child") == ("2",)
         await db.execute(ROLLBACK_TRIGGER)
-        with pytest.raises(apsw.ConstraintError, match="whole transaction"):
+
+        async def abort_batch():
             async with child.transaction():
                 await child.abatch_delete(["b"])
                 await db.abatch_update({"stop": 4})
+
+        with pytest.raises(apsw.ConstraintError, match="whole transaction"):
+            await abort_batch()
         await asyncio.create_task(child.abatch_update({"after": 5}))
         assert not await child.in_transaction()
     with NanaSQLite(path) as db, db.table("child") as child:

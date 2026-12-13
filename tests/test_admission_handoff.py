@@ -113,3 +113,28 @@ async def test_cancelled_queue_and_failed_submission_keep_next_slot_available(tm
         assert stats["cancelled_waiting"] == 16
         assert stats["admitted"] == 2
         assert await db.ato_dict() == {"17": 17}
+
+
+@pytest.mark.asyncio
+async def test_completed_worker_needs_no_loop_turn_before_next_submission(tmp_path, monkeypatch):
+    async with AsyncNanaSQLite(
+        str(tmp_path / "ready.db"), max_pending_operations=1, admission_timeout=0
+    ) as db:
+        loop = asyncio.get_running_loop()
+
+        def immediate(executor, func, *args):
+            result = loop.create_future()
+            result.set_result(func(*args))
+            return result
+
+        with monkeypatch.context() as patch:
+            patch.setattr(loop, "run_in_executor", immediate)
+            for i in range(3):
+                assert await db._run_in_executor(int, i) == i
+                assert db.get_admission_stats()["active"] == 0
+        # Delayed completion callbacks must not release the same slot twice.
+        await asyncio.sleep(0)
+        async with occupied(db):
+            with pytest.raises(asyncio.TimeoutError):
+                await db.aset("unexpected", 1)
+        assert await db.ato_dict() == {}

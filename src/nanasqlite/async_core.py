@@ -72,8 +72,9 @@ from .protocols import NanaHook
 class _Admission:
     """Shared across wrappers using the same executor; event-loop owned."""
 
-    def __init__(self, limit: int | None) -> None:
+    def __init__(self, limit: int | None, timeout: float | None) -> None:
         self.limit = limit
+        self.timeout = timeout
         self._reserved = 0
         self._queue: OrderedDict[asyncio.Future[bool], float | None] = OrderedDict()
         self.waiting = 0
@@ -92,12 +93,12 @@ class _Admission:
         if not ticket.done():
             ticket.set_result(False)
 
-    async def _wait_for_slot(self, timeout: float | None) -> bool:
+    async def _wait_for_slot(self) -> bool:
         # A single loop-owned future avoids a separate wait_for(acquire()) task.
         # On older Python versions that task could absorb caller cancellation.
         loop = asyncio.get_running_loop()
         ticket: asyncio.Future[bool] = loop.create_future()
-        deadline = loop.time() + timeout if timeout is not None else None
+        deadline = loop.time() + self.timeout if self.timeout is not None else None
         timer = loop.call_at(deadline, self._expire, ticket) if deadline is not None else None
         self._queue[ticket] = deadline
         self.waiting += 1
@@ -116,12 +117,12 @@ class _Admission:
             if timer is not None:
                 timer.cancel()
 
-    async def acquire(self, timeout: float | None) -> None:
+    async def acquire(self) -> None:
         if self.limit is None:
             return
         if self._reserved < self.limit:
             self._reserved += 1
-        elif timeout == 0 or not await self._wait_for_slot(timeout):
+        elif self.timeout == 0 or not await self._wait_for_slot():
             self.timed_out += 1
             raise asyncio.TimeoutError("No admission slot available")
 
@@ -176,7 +177,10 @@ class _Admission:
             self.active.discard(future)
 
     def completed(self, future: asyncio.Future) -> None:
-        self.active.discard(future)
+        # The awaiter may already have observed completion before this callback.
+        if future not in self.active:
+            return
+        self.active.remove(future)
         self.release()
         # A cancelled caller cannot observe the worker's eventual exception.
         if not future.cancelled():
@@ -333,8 +337,7 @@ class AsyncNanaSQLite:
         if admission_timeout is not None and max_pending is None:
             raise ValueError("admission_timeout requires max_pending_operations")
         # Unbounded jobs must be drained too, including cancelled callers.
-        self._admission = _Admission(max_pending)
-        self._admission_timeout = admission_timeout
+        self._admission = _Admission(max_pending, admission_timeout)
         self._closing = False
         self._close_task: asyncio.Task | None = None
         self._initialization_task: asyncio.Task | None = None
@@ -589,7 +592,7 @@ class AsyncNanaSQLite:
             return
         # asyncio.wait leaves workers running on timeout or caller cancellation,
         # including on Python 3.9 and 3.10 where asyncio.timeout is unavailable.
-        _, pending = await asyncio.wait(active, timeout=self._admission_timeout)
+        _, pending = await asyncio.wait(active, timeout=self._admission.timeout)
         if pending:
             raise asyncio.TimeoutError(f"Timed out waiting for pending work before {operation}")
 
@@ -615,7 +618,7 @@ class AsyncNanaSQLite:
             # a time, so even a rollback is within the bound without re-admission.
             return await admission.run_owned(loop.run_in_executor(self._executor, func, *args))
         if admission.limit is not None:
-            await admission.acquire(self._admission_timeout)
+            await admission.acquire()
         try:
             if self._closed or self._closing or admission.closing:
                 raise NanaSQLiteClosedError("Database is closing or closed")
@@ -633,6 +636,12 @@ class AsyncNanaSQLite:
         except asyncio.CancelledError:
             admission.cancelled_active += 1
             raise
+        finally:
+            # shield() can return inline for a completed future. A subsequent
+            # fail-fast call must see the free slot without another loop turn.
+            # A cancelled caller still leaves unfinished work to its callback.
+            if future.done():
+                admission.completed(future)
 
     def get_admission_stats(self) -> dict[str, int | float | None]:
         """Read a copy of the shared executor counters on the owning event loop.
@@ -645,7 +654,7 @@ class AsyncNanaSQLite:
         admission = self._admission
         return {
             "max_pending_operations": admission.limit,
-            "admission_timeout": self._admission_timeout,
+            "admission_timeout": self._admission.timeout,
             "waiting": admission.waiting,
             "active": len(admission.active),
             "admitted": admission.admitted,
@@ -2063,7 +2072,6 @@ class AsyncNanaSQLite:
         async_sub_db._close_task = None
         async_sub_db._initialization_task = None
         async_sub_db._admission = self._admission
-        async_sub_db._admission_timeout = self._admission_timeout
         async_sub_db._cache_consistency = self._cache_consistency
         async_sub_db._memory_first = sub_db._memory_first
         async_sub_db._init_lock = None
