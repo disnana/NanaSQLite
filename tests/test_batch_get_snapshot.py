@@ -244,13 +244,20 @@ def test_snapshot_does_not_hash_string_subclasses_to_filter_bindings():
     hashes = []
 
     class TrackedKey(str):
+        # Preserve the str equality/hash contract while recording hash calls.
+        def __eq__(self, other):
+            return super().__eq__(other)
+
         def __hash__(self):
             hashes.append(str(self))
             return super().__hash__()
 
     with NanaSQLite(":memory:") as db:
         db.batch_update({"a": 1, "b": 2})
-        keys = ["a"] * 64 + [TrackedKey("b")]
+        key = TrackedKey("b")
+        assert key == "b" and hash(key) == hash("b")
+        hashes.clear()
+        keys = ["a"] * 64 + [key]
         # One binding per query never needed hashing for the value lookup.
         assert db.batch_get_snapshot(keys, chunk_size=1) == {"a": 1, "b": 2}
         assert hashes == []
