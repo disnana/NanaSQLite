@@ -322,6 +322,16 @@ config_db["theme"] = "dark"
 
 ## Batch Operations
 
+### Multi-key reads
+
+| Sync | Async | When to use |
+| --- | --- | --- |
+| `batch_get(keys)` | `await db.abatch_get(keys)` | Repeated reads using the cache |
+| `batch_get_snapshot(keys, require_all=True)` | `await db.abatch_get_snapshot(keys, require_all=True)` | Read related keys together and raise `KeyError` if any are missing |
+| `batch_contains_snapshot(keys)` | `await db.abatch_contains_snapshot(keys)` | Return a boolean for every distinct input key without decoding values |
+
+[Snapshot reads](./snapshot_reads.md) require v1 immediate persistence in 1.8.0.dev0. By default `require_all=False` omits missing keys. Both snapshot methods accept `chunk_size` (1–900, default 900).
+
 ### `batch_update(mapping: dict) -> None`
 
 Bulk write in transaction (10-100x faster than individual writes).

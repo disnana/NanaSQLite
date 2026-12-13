@@ -179,9 +179,11 @@ db["key2"] = "value2"  # Auto commit
 db["key3"] = "value3"  # Auto commit
 ```
 
+In 1.8.0.dev0 [snapshot reads](../../site/en/snapshot_reads.md) manage their own short read transaction. Finish any existing transaction on the same connection before calling either method.
+
 ### Transaction Mode
 
-NanaSQLite uses `BEGIN IMMEDIATE`, which:
+`begin_transaction()` issues `BEGIN IMMEDIATE`. This has three effects.
 
 - Acquires write lock when transaction begins
 - Allows reads from other processes

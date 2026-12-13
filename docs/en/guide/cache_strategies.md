@@ -126,6 +126,8 @@ db.refresh("key1")         # Refresh a specific key's cache entry
 value = db.get_fresh("key1")  # Bypass cache, read directly from DB
 ```
 
+In 1.8.0.dev0, [snapshot reads](../../site/en/snapshot_reads.md) leave both cached values and cached absences untouched. Use `get_fresh()` or `refresh()` to update the cache after an external write.
+
 ## Performance Comparison
 
 | Operation | UNBOUNDED | LRU | TTL |

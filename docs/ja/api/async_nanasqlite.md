@@ -254,7 +254,36 @@ async def abackup(
 ```python
 async def abatch_get(self, keys: list[str]) -> dict[str, Any]
 ```
-非同期の一括取得。
+
+キャッシュを優先し、不足分をまとめて取得します。1 回の呼び出しでも異なる時点の値が混ざる場合があります。
+
+### `abatch_get_snapshot`
+
+```python
+async def abatch_get_snapshot(self, keys: list[str], *, require_all: bool = False, chunk_size: int = 900) -> dict[str, Any]
+```
+
+**1.8.0.dev0（未リリース）**。SQL が複数に分かれても、最初の読み取り時点の値を返します。アプリケーションのキャッシュは参照も更新もしません。結果の辞書には存在するキーだけが 1 回ずつ入ります。キーの順序は保証されません。保存した JSON の `null` は `None` になります。`require_all=True` を指定すると、入力順で最初の欠損キーに対して `KeyError` が発生します。`chunk_size`（1〜900 の整数）でクエリごとのキー数を制限できます。
+
+```python
+quote = await db.abatch_get_snapshot(["price", "currency"], require_all=True)
+```
+
+v1 の即時保存を使い、同じ接続でのトランザクションとカーソルの読み取りを終了してから呼び出してください。対応する設定、例外、使用例は[スナップショット読み取り](../../site/snapshot_reads.md)を参照してください。
+
+### `abatch_contains_snapshot`
+
+```python
+async def abatch_contains_snapshot(self, keys: list[str], *, chunk_size: int = 900) -> dict[str, bool]
+```
+
+**1.8.0.dev0（未リリース）**。値のデコードとキャッシュ操作を省き、同じ読み取り時点でのキーの有無を返します。重複は 1 件にまとまり、キーの順序は保証されません。保存した `None` は `True`、欠損は `False` です。`chunk_size`（1〜900 の整数）でクエリごとのキー数を制限できます。
+
+```python
+flags = await db.abatch_contains_snapshot(["tax", "discount"])
+```
+
+v1 の即時保存を使い、同じ接続でのトランザクションとカーソルの読み取りを終了してから呼び出してください。対応する設定、例外、使用例は[スナップショット読み取り](../../site/snapshot_reads.md)を参照してください。
 
 ---
 

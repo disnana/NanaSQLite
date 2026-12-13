@@ -12,6 +12,7 @@ dict風インターフェースでSQLite永続化を実現するライブラリ�
   - [バリデーション](guide/validation.md)
   - [非同期サポート](guide/async.md)
   - [トランザクション](guide/transactions.md)
+  - [スナップショット読み取り](../site/snapshot_reads.md)
   - [エラーハンドリング](guide/error_handling.md)
   - [パフォーマンス](guide/performance.md)
   - [ベストプラクティス](guide/best_practices.md)
@@ -131,7 +132,7 @@ with NanaSQLite("mydata.db") as db:
 # 起動時に全データをメモリにロード
 db = NanaSQLite("mydata.db", bulk_load=True)
 
-# 以降の読み込みはすべてメモリから（超高速）
+# 通常の参照でキャッシュがヒットすればメモリから取得
 for key in db.keys():
     print(db[key])  # データベースクエリなし！
 ```
@@ -146,6 +147,7 @@ for key in db.keys():
 - **[バリデーション](guide/validation.md)**: validkit-py のスキーマ検証、coerce、自動継承の使い方。
 - **[非同期サポート](guide/async.md)**: `AsyncNanaSQLite` の使用方法。
 - **[トランザクション](guide/transactions.md)**: データの整合性と一括書き込みの最適化。
+- **[スナップショット読み取り](../site/snapshot_reads.md)** — 複数キーを同じ時点の値で取得する方法と、通常の一括取得との使い分け（1.8.0 開発版）。
 - **[エラーハンドリング](guide/error_handling.md)**: 例外処理とトラブルシューティング。
 - **[パフォーマンス](guide/performance.md)**: NanaSQLiteの速度チューニング。
 - **[ベストプラクティス](guide/best_practices.md)**: 本番環境での推奨パターン。

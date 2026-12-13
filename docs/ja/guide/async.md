@@ -113,6 +113,8 @@ async with AsyncNanaSQLite("mydata.db") as db:
     )
 ```
 
+`asyncio.gather()` は独立したキーの読み取りに使います。1.8.0.dev0 で関連するキーの読み取り時点を揃えるには `await db.abatch_get_snapshot(keys)`、存在だけを確認するには `await db.abatch_contains_snapshot(keys)` を使います。制約とキャンセル時の動作は[スナップショット読み取り](../../site/snapshot_reads.md)を参照してください。
+
 ## Webフレームワークでの使用
 
 ### FastAPIの例

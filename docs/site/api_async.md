@@ -280,7 +280,7 @@ aclear_cache のエイリアス
 ### `aflush`
 
 ```python
-def aflush(wait: bool = False) -> None
+def aflush(wait: bool = False, *, check_errors: bool = False) -> None
 ```
 
 [v2 Feature] 非同期でv2エンジンのバックグラウンドバッファとキューをSQLiteに明示的にフラッシュする。
@@ -298,7 +298,7 @@ v2_modeがFalseの場合は何もしない。
 ### `flush`
 
 ```python
-def flush(wait: bool = False) -> None
+def flush(wait: bool = False, *, check_errors: bool = False) -> None
 ```
 
 [v2 Feature] 非同期でv2エンジンのバックグラウンドバッファとキューをSQLiteに明示的にフラッシュする。
@@ -673,6 +673,51 @@ DBから取得した最新の値
     value = await db.get_fresh("key")
 ```
 :::
+
+
+---
+
+### `abatch_get`
+
+```python
+async def abatch_get(keys: list[str]) -> dict[str, Any]
+```
+
+キャッシュを優先し、不足分をまとめて取得します。1 回の呼び出しでも異なる時点の値が混ざる場合があります。
+
+
+---
+
+### `abatch_get_snapshot`
+
+```python
+async def abatch_get_snapshot(keys: list[str], *, require_all: bool = False, chunk_size: int = 900) -> dict[str, Any]
+```
+
+**1.8.0.dev0（未リリース）**。SQL が複数に分かれても、最初の読み取り時点の値を返します。アプリケーションのキャッシュは参照も更新もしません。結果の辞書には存在するキーだけが 1 回ずつ入ります。キーの順序は保証されません。保存した JSON の `null` は `None` になります。`require_all=True` を指定すると、入力順で最初の欠損キーに対して `KeyError` が発生します。`chunk_size`（1〜900 の整数）でクエリごとのキー数を制限できます。
+
+```python
+quote = await db.abatch_get_snapshot(["price", "currency"], require_all=True)
+```
+
+v1 の即時保存を使い、同じ接続でのトランザクションとカーソルの読み取りを終了してから呼び出してください。対応する設定、例外、使用例は[スナップショット読み取り](/snapshot_reads.md)を参照してください。
+
+
+---
+
+### `abatch_contains_snapshot`
+
+```python
+async def abatch_contains_snapshot(keys: list[str], *, chunk_size: int = 900) -> dict[str, bool]
+```
+
+**1.8.0.dev0（未リリース）**。値のデコードとキャッシュ操作を省き、同じ読み取り時点でのキーの有無を返します。重複は 1 件にまとまり、キーの順序は保証されません。保存した `None` は `True`、欠損は `False` です。`chunk_size`（1〜900 の整数）でクエリごとのキー数を制限できます。
+
+```python
+flags = await db.abatch_contains_snapshot(["tax", "discount"])
+```
+
+v1 の即時保存を使い、同じ接続でのトランザクションとカーソルの読み取りを終了してから呼び出してください。対応する設定、例外、使用例は[スナップショット読み取り](/snapshot_reads.md)を参照してください。
 
 
 ---
@@ -1993,35 +2038,6 @@ DBから取得した最新の値
 
 ---
 
-### `abatch_get`
-
-```python
-def abatch_get(keys: list[str]) -> dict[str, Any]
-```
-
-非同期で複数のキーを一度に取得
-
-#### 引数名
-
-| 引数名 | 型 | 説明 |
-|---|---|---|
-| `keys` | `list[str]` | 取得するキーのリスト |
-
-#### 戻り値
-
-**Type:** `dict[str, Any]`
-
-取得に成功したキーと値の dict
-
-::: tip 使用例
-```python
-    results = await db.abatch_get(["key1", "key2"])
-```
-:::
-
-
----
-
 ### `aset_model`
 
 ```python
@@ -2247,6 +2263,28 @@ def acreate_index(index_name: str, table_name: str, columns: list[str], unique: 
     await db.create_index("idx_users_email", "users", ["email"], unique=True)
 ```
 :::
+
+
+---
+
+### `create_json_index`
+
+```python
+def create_json_index(path: str, *, order_by_key: bool = True, include_type: bool = False) -> str
+```
+
+
+
+
+---
+
+### `find_by`
+
+```python
+def find_by(path: str, value: str | int | float | None, *, limit: int = 100) -> list[str]
+```
+
+
 
 
 ---

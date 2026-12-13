@@ -4,6 +4,14 @@ outline: [2, 3]
 
 # Changelog
 
+### [1.8.0.dev0] - Unreleased
+
+- Added `batch_get_snapshot()` and its async counterpart `abatch_get_snapshot()`. All keys share the snapshot established by the first read. By default, existing keys appear once and stored `null` values are distinguishable from absent keys. With `require_all=True`, the first missing key in input order raises `KeyError`.
+- Added `batch_contains_snapshot()` and `abatch_contains_snapshot()` to check each key without decoding values. Both snapshot operations accept `chunk_size` (default 900) to limit keys per query. All queries in one call share the same snapshot.
+- The new methods bypass the cache and leave it unchanged. Existing `batch_get()` behavior and defaults are unchanged. Snapshot reads require v1 immediate persistence and reject active transactions, cursors holding a read transaction, v2, `memory_first`, TTL and hooks. See [when to use snapshot reads](/en/snapshot_reads.md).
+- Both async snapshot methods copy the input list when the coroutine starts running. Later changes to the list while waiting for admission cannot alter the requested keys.
+- Fixed an `AttributeError` during change detection with `cache_consistency="auto"` on APSW 3.40.
+
 ### [1.7.1] - 2026-12-09
 
 - `batch_update_partial()` copies accepted rows only when a cross-row validator needs them. Batches without hooks and batches with per-row hooks avoid those copies.

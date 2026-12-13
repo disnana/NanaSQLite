@@ -99,6 +99,21 @@ with NanaSQLite("mydata.db") as db:
 
 Results are ordered by key. Booleans are distinct from numbers. `None` matches both JSON null and an absent field. For boolean-heavy searches or text that looks like a JSON container, `include_type=True` stores the JSON type in the index at extra write and storage cost. With v2 buffered writes, call `db.flush(wait=True, check_errors=True)` before searching for pending changes.
 
+### Snapshot reads in 1.8.0.dev0 (unreleased)
+
+Use `batch_get()` for repeated lookups. To get related values at one point in time, use `batch_get_snapshot()`. All queries share the same SQLite snapshot. It leaves the application cache untouched.
+
+```python
+from nanasqlite import NanaSQLite
+
+with NanaSQLite("mydata.db") as db:
+    db.batch_update({"price": 120, "currency": "JPY"})
+    quote = db.batch_get_snapshot(["price", "currency"], require_all=True)
+    print(quote["price"], quote["currency"])  # 120 JPY
+```
+
+Set `require_all=True` to raise `KeyError` for a missing key. Use `batch_contains_snapshot(keys)` when you only need to know which keys exist. Both methods require immediate persistence. See [snapshot reads](docs/site/en/snapshot_reads.md) for the async example, unsupported settings and when to use `cache_consistency="auto"`.
+
 ### 📚 Documentation
 
 - **[Official Documentation Website ↗](https://nanasqlite.disnana.com/)** (Best Experience)
@@ -106,7 +121,8 @@ Results are ordered by key. Booleans are distinct from numbers. `None` matches b
 - [API Reference (Sync)](https://nanasqlite.disnana.com/en/api_sync)
 - [API Reference (Async)](https://nanasqlite.disnana.com/en/api_async)
 - [Benchmark Trends 📊](https://nanasqlite.disnana.com/dev/bench/)
-- [Migration Guide (v1.1.x to v1.2.0)](MIGRATION_GUIDE.md)
+- [Changelog](CHANGELOG.md#english)
+- [Migration Guide (v1.1.x to v1.2.0)](guides/MIGRATION_GUIDE.md)
 
 ### ✨ v1.5.x New Features (Ultimate Hooks)
 
@@ -171,8 +187,8 @@ db.backup("snapshot.db")
 
 ### ✨ v1.3.x New Features
 
-- **Advanced Cache Strategies**: LRU and TTL support. [Learn more](https://nanasqlite.disnana.com/en/guide#lesson-10-cache-strategies)
-- **Data Encryption**: Secure storage with AES-GCM (default), ChaCha20, or Fernet. [Learn more](https://nanasqlite.disnana.com/en/guide#lesson-11-encryption)
+- **Advanced Cache Strategies**: LRU and TTL support. [Learn more](https://nanasqlite.disnana.com/en/cache_strategies)
+- **Data Encryption**: Secure storage with AES-GCM (default), ChaCha20, or Fernet. [Learn more](https://nanasqlite.disnana.com/en/encryption_guide)
 - **Persistence TTL**: Self-expiring data for sessions and temporary storage.
 - **Lock Timeout** (v1.3.4b1): Raise `NanaSQLiteLockError` if the lock is held too long, preventing indefinite hangs in multi-threaded apps.
 - **Backup & Restore** (v1.3.4b1): Online backup via APSW's SQLite backup API and one-call restore from any backup file.
@@ -221,7 +237,7 @@ db.close()
 # Accessing sub_db now raises NanaSQLiteClosedError for safety!
 ```
 
-**[Read Secure Development Guide ↗](https://nanasqlite.disnana.com/en/guide#_2-security-v1-2-0-)**
+**[Read Secure Development Guide ↗](https://nanasqlite.disnana.com/en/best_practices#security-guidelines)**
 
 ### ✨ v1.1.0 New Features
 
@@ -254,7 +270,7 @@ with db.transaction():
     db["key2"] = "value2"
 ```
 
-**[Explore Multi-table & Transactions ↗](https://nanasqlite.disnana.com/en/guide#_4-transactions-multi-table)**
+**[Explore Transactions ↗](https://nanasqlite.disnana.com/en/transaction_guide)**
 
 ### ✨ v1.0.3+ Legacy Features
 
@@ -360,6 +376,21 @@ with NanaSQLite("mydata.db") as db:
 
 結果はキー順です。真偽値と数値は区別し、`None` は JSON の null とフィールド未設定の両方に一致します。真偽値や JSON の配列・オブジェクトに似た文字列を頻繁に検索する場合は、`include_type=True` で型も索引に保存できます。その分、書き込み時間と容量が増えます。v2 の保存待ちの変更を検索する場合は、先に `db.flush(wait=True, check_errors=True)` を呼びます。
 
+### 1.8.0.dev0 のスナップショット読み取り（未リリース）
+
+繰り返しの参照には `batch_get()` が便利です。価格と通貨のように値を同じ時点に揃えたいときは、`batch_get_snapshot()` を使います。複数のクエリに分かれても SQLite の読み取り時点は同じで、アプリケーションのキャッシュはそのままです。
+
+```python
+from nanasqlite import NanaSQLite
+
+with NanaSQLite("mydata.db") as db:
+    db.batch_update({"price": 120, "currency": "JPY"})
+    quote = db.batch_get_snapshot(["price", "currency"], require_all=True)
+    print(quote["price"], quote["currency"])  # 120 JPY
+```
+
+`require_all=True` を指定すると欠損時に `KeyError` になります。存在だけを知りたいときは `batch_contains_snapshot(keys)` で確認できます。どちらも即時保存が必要です。非同期の例、非対応の設定、`cache_consistency="auto"` との使い分けは[スナップショット読み取り](docs/site/snapshot_reads.md)を参照してください。
+
 ### 📚 ドキュメント
 
 - **[公式サイト ↗](https://nanasqlite.disnana.com/)** (推奨)
@@ -367,7 +398,8 @@ with NanaSQLite("mydata.db") as db:
 - [APIリファレンス (同期)](https://nanasqlite.disnana.com/api_sync)
 - [APIリファレンス (非同期)](https://nanasqlite.disnana.com/api_async)
 - [ベンチマーク履歴 📊](https://nanasqlite.disnana.com/dev/bench/)
-- [移行ガイド (v1.1.x から v1.2.0)](MIGRATION_GUIDE.md)
+- [変更履歴](CHANGELOG.md#日本語)
+- [移行ガイド (v1.1.x から v1.2.0)](guides/MIGRATION_GUIDE.md)
 
 ### ✨ v1.5.x 新機能 (Ultimate Hooks)
 
@@ -433,8 +465,8 @@ db.backup("snapshot.db")
 
 ### ✨ v1.3.x 新機能
 
-- **キャッシュ戦略**: LRU / TTL サポート ([ドキュメント](https://nanasqlite.disnana.com/guide#lesson-10-キャッシュ戦略))
-- **データ暗号化**: AES-GCM / ChaCha20 / Fernet ([ドキュメント](https://nanasqlite.disnana.com/guide#lesson-11-暗号化))
+- **キャッシュ戦略**: LRU / TTL サポート ([ドキュメント](https://nanasqlite.disnana.com/cache_strategies))
+- **データ暗号化**: AES-GCM / ChaCha20 / Fernet ([ドキュメント](https://nanasqlite.disnana.com/encryption_guide))
 - **永続化 TTL**: SQLite上のデータの自動消去。
 - **ロックタイムアウト** (v1.3.4b1): ロックが一定時間内に取得できない場合に `NanaSQLiteLockError` を送出。マルチスレッドでのハング防止に最適。
 - **バックアップ / リストア** (v1.3.4b1): APSW の SQLite バックアップ API によるオンラインバックアップと、一発でのリストアをサポート。
@@ -478,7 +510,7 @@ db.close()
 # 無効化されたインスタンスへのアクセスは NanaSQLiteClosedError を送出します。
 ```
 
-**[セキュリティ詳細を見る ↗](https://nanasqlite.disnana.com/guide#_2-強力なセキュリティ-v1-2-0-)**
+**[セキュリティ詳細を見る ↗](https://nanasqlite.disnana.com/best_practices#セキュリティガイドライン)**
 
 ### ✨ v1.1.0 新機能
 
@@ -527,7 +559,7 @@ with db.transaction():
     db["key2"] = "value2"
 ```
 
-**[マルチテーブルと非同期を詳しく ↗](https://nanasqlite.disnana.com/guide#_4-トランザクションとマルチテーブル)**
+**[トランザクションの使い方を詳しく ↗](https://nanasqlite.disnana.com/transaction_guide)**
 
 ### ✨ v1.0.3+ レガシー機能
 

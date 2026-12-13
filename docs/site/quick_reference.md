@@ -249,7 +249,7 @@ assert len(db) == 0
 
 ```python
 db.load_all()
-# 以降の読み取りはすべてメモリから行われます
+# 通常の参照でキャッシュがヒットすればメモリから取得
 ```
 
 ---
@@ -341,6 +341,16 @@ config_db["theme"] = "dark"
 - **キャッシュの分離**: テーブルごとに独立したメモリキャッシュを保持
 
 ## 一括操作 (Batch Operations)
+
+### 複数キーの読み取り
+
+| 同期 | 非同期 | 用途 |
+| --- | --- | --- |
+| `batch_get(keys)` | `await db.abatch_get(keys)` | キャッシュを使った繰り返しの参照 |
+| `batch_get_snapshot(keys, require_all=True)` | `await db.abatch_get_snapshot(keys, require_all=True)` | 関連するキーを同時点で取得し、欠損時は `KeyError` を送出 |
+| `batch_contains_snapshot(keys)` | `await db.abatch_contains_snapshot(keys)` | 値をデコードせず、キーごとに有無を真偽値で取得 |
+
+1.8.0.dev0 の[スナップショット読み取り](./snapshot_reads.md)は v1 の即時保存が対象です。既定の `require_all=False` では欠損キーを省きます。両メソッドとも `chunk_size`（1〜900、既定 900）を指定できます。
 
 ### `batch_update(mapping: dict) -> None`
 

@@ -6,6 +6,14 @@
 
 ## 日本語
 
+### [1.8.0.dev0] - 未リリース
+
+- 複数キーを最初の読み取り時点に揃える `batch_get_snapshot()` と非同期版 `abatch_get_snapshot()` を追加しました。既定では存在するキーだけを辞書で返し、保存した `null` と欠損を区別できます。`require_all=True` では入力順で最初の欠損キーに対して `KeyError` が発生します。
+- `batch_contains_snapshot()` と `abatch_contains_snapshot()` は値をデコードせず、各キーの有無を真偽値で返します。どちらの一括読み取りでも `chunk_size`（既定 900）でクエリごとのキー数を制限できます。SQL が複数に分かれても、1 回の呼び出しで同じスナップショットを使います。
+- 新 API はキャッシュを参照・更新しません。既存の `batch_get()` の動作と既定の設定は変わりません。v1 の即時保存が対象で、既存のトランザクション、読み取りトランザクションを保持するカーソル、v2、`memory_first`、TTL、フックなどは例外になります。[使い分けと移行時の注意](docs/site/snapshot_reads.md)を参照してください。
+- 非同期版の両メソッドはコルーチンの実行開始時にキーのリストをコピーします。受付待ちの間に呼び出し元がリストを書き換えても、処理対象は変わりません。
+- APSW 3.40 で `cache_consistency="auto"` の変更検知時に `AttributeError` が発生する問題を修正しました。
+
 ### [1.7.1] - 2026-12-09
 
 - `batch_update_partial()` は、行間検証が必要な場合にだけ受理済み行の辞書をコピーします。フックがない場合や行単位の検証だけの場合は、このコピーを省きます。
@@ -1367,6 +1375,14 @@
 
 
 ## English
+
+### [1.8.0.dev0] - Unreleased
+
+- Added `batch_get_snapshot()` and its async counterpart `abatch_get_snapshot()`. All keys share the snapshot established by the first read. By default, existing keys appear once and stored `null` values are distinguishable from absent keys. With `require_all=True`, the first missing key in input order raises `KeyError`.
+- Added `batch_contains_snapshot()` and `abatch_contains_snapshot()` to check each key without decoding values. Both snapshot operations accept `chunk_size` (default 900) to limit keys per query. All queries in one call share the same snapshot.
+- The new methods bypass the cache and leave it unchanged. Existing `batch_get()` behavior and defaults are unchanged. Snapshot reads require v1 immediate persistence and reject active transactions, cursors holding a read transaction, v2, `memory_first`, TTL and hooks. See [when to use snapshot reads](docs/site/en/snapshot_reads.md).
+- Both async snapshot methods copy the input list when the coroutine starts running. Later changes to the list while waiting for admission cannot alter the requested keys.
+- Fixed an `AttributeError` during change detection with `cache_consistency="auto"` on APSW 3.40.
 
 ### [1.7.1] - 2026-12-09
 

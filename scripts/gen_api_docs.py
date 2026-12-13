@@ -8,6 +8,16 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 import nanasqlite  # noqa: F401  # imported for side effects / inspection
 
+# The hand-written references provide localized examples for these methods.
+BATCH_READ_METHODS = (
+    "batch_get",
+    "batch_get_snapshot",
+    "batch_contains_snapshot",
+    "abatch_get",
+    "abatch_get_snapshot",
+    "abatch_contains_snapshot",
+)
+
 METHOD_GROUPS = {
     "Constructor": ["__init__"],
     "Core Methods": ["close", "table"],
@@ -34,7 +44,7 @@ METHOD_GROUPS = {
         "load_all",
         "refresh",
         "get_fresh",
-        "batch_get",
+        *BATCH_READ_METHODS,
         "batch_update",
         "batch_update_partial",
         "batch_delete",
@@ -316,6 +326,17 @@ def clean_signature(sig_str):
     return s
 
 
+def batch_read_docs(name, lang):
+    """Reuse the localized GitHub method description below its Python signature."""
+    filename = "async_nanasqlite.md" if name.startswith("a") else "nanasqlite.md"
+    reference = Path(__file__).parent.parent / "docs" / lang / "api" / filename
+    text = reference.read_text(encoding="utf-8")
+    match = re.search(rf"^### `{name}`\n\n```python\n.*?\n```\n(.*?)(?=^### |^---$|\Z)", text, re.M | re.S)
+    if not match:
+        raise ValueError(f"Missing API description for {name} in {reference}")
+    return match.group(1).strip().replace("](../../site/", "](/") + "\n"
+
+
 def generate_class_md(cls_obj, title, description="", lang="ja"):
     md = f"# {title}\n\n"
     if description:
@@ -389,8 +410,12 @@ def generate_class_md(cls_obj, title, description="", lang="ja"):
                 sig = sig.replace(parameters=params[1:])
 
             md += f"### `{name}`\n\n"
-            md += f"```python\ndef {name}{clean_signature(str(sig))}\n```\n\n"
-            doc = format_docstring(method.__doc__, lang, sig)
+            prefix = "async " if name in BATCH_READ_METHODS and inspect.iscoroutinefunction(method) else ""
+            md += f"```python\n{prefix}def {name}{clean_signature(str(sig))}\n```\n\n"
+            if name in BATCH_READ_METHODS:
+                doc = batch_read_docs(name, lang)
+            else:
+                doc = format_docstring(method.__doc__, lang, sig)
             if doc:
                 md += doc + "\n\n"
             md += "---\n\n"

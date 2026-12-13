@@ -242,7 +242,7 @@ def clear_cache() -> None
 ### `aflush`
 
 ```python
-def aflush(wait: bool = False) -> None
+def aflush(wait: bool = False, *, check_errors: bool = False) -> None
 ```
 
 ::: tip Example
@@ -257,7 +257,7 @@ def aflush(wait: bool = False) -> None
 ### `flush`
 
 ```python
-def flush(wait: bool = False) -> None
+def flush(wait: bool = False, *, check_errors: bool = False) -> None
 ```
 
 ::: tip Example
@@ -578,6 +578,51 @@ def get_fresh(key: str, default: Any = None) -> Any
     value = await db.get_fresh("key")
 ```
 :::
+
+
+---
+
+### `abatch_get`
+
+```python
+async def abatch_get(keys: list[str]) -> dict[str, Any]
+```
+
+Reads cached entries first and fetches missing keys in batches. A single call can see values from different points in time.
+
+
+---
+
+### `abatch_get_snapshot`
+
+```python
+async def abatch_get_snapshot(keys: list[str], *, require_all: bool = False, chunk_size: int = 900) -> dict[str, Any]
+```
+
+**1.8.0.dev0 (unreleased).** Reads all keys from one SQLite snapshot, including across multiple queries. Bypasses the application cache and leaves it unchanged. The dictionary includes existing keys once each. Key order is unspecified. Stored JSON `null` appears as `None`. Set `require_all=True` to raise `KeyError` on the first missing key in input order. Use `chunk_size` (integer 1–900) to limit keys per query.
+
+```python
+quote = await db.abatch_get_snapshot(["price", "currency"], require_all=True)
+```
+
+Requires v1 immediate persistence and an idle connection. See [snapshot reads](/en/snapshot_reads.md) for supported modes, exceptions and examples.
+
+
+---
+
+### `abatch_contains_snapshot`
+
+```python
+async def abatch_contains_snapshot(keys: list[str], *, chunk_size: int = 900) -> dict[str, bool]
+```
+
+**1.8.0.dev0 (unreleased).** Checks key existence in one SQLite snapshot without decoding values or touching the cache. The result includes each distinct key once. Key order is unspecified. A stored `None` returns `True` and an absent key returns `False`. Use `chunk_size` (integer 1–900) to limit keys per query.
+
+```python
+flags = await db.abatch_contains_snapshot(["tax", "discount"])
+```
+
+Requires v1 immediate persistence and an idle connection. See [snapshot reads](/en/snapshot_reads.md) for supported modes, exceptions and examples.
 
 
 ---
@@ -1740,31 +1785,6 @@ def aget_fresh(key: str, default: Any = None) -> Any
 
 ---
 
-### `abatch_get`
-
-```python
-def abatch_get(keys: list[str]) -> dict[str, Any]
-```
-
-#### Parameter
-
-| Parameter | Type | Description |
-|---|---|---|
-| `keys` | `list[str]` |  |
-
-#### Returns
-
-**Type:** `dict[str, Any]`
-
-::: tip Example
-```python
-    results = await db.abatch_get(["key1", "key2"])
-```
-:::
-
-
----
-
 ### `aset_model`
 
 ```python
@@ -1965,6 +1985,28 @@ def acreate_index(index_name: str, table_name: str, columns: list[str], unique: 
     await db.create_index("idx_users_email", "users", ["email"], unique=True)
 ```
 :::
+
+
+---
+
+### `create_json_index`
+
+```python
+def create_json_index(path: str, *, order_by_key: bool = True, include_type: bool = False) -> str
+```
+
+Create an opt-in JSON expression index in the executor.
+
+
+---
+
+### `find_by`
+
+```python
+def find_by(path: str, value: str | int | float | None, *, limit: int = 100) -> list[str]
+```
+
+Find keys by scalar JSON value in committed rows.
 
 
 ---

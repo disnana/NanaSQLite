@@ -258,7 +258,35 @@ Accesses the database directly to get the latest value, bypassing the cache, and
 def batch_get(self, keys: list[str]) -> dict[str, Any]
 ```
 
-Efficiently retrieves multiple keys in a single query.
+Reads cached entries first and fetches missing keys in batches. A single call can see values from different points in time.
+
+### `batch_get_snapshot`
+
+```python
+def batch_get_snapshot(self, keys: list[str], *, require_all: bool = False, chunk_size: int = 900) -> dict[str, Any]
+```
+
+**1.8.0.dev0 (unreleased).** Reads all keys from one SQLite snapshot, including across multiple queries. Bypasses the application cache and leaves it unchanged. The dictionary includes existing keys once each. Key order is unspecified. Stored JSON `null` appears as `None`. Set `require_all=True` to raise `KeyError` on the first missing key in input order. Use `chunk_size` (integer 1–900) to limit keys per query.
+
+```python
+quote = db.batch_get_snapshot(["price", "currency"], require_all=True)
+```
+
+Requires v1 immediate persistence and an idle connection. See [snapshot reads](../../site/en/snapshot_reads.md) for supported modes, exceptions and examples.
+
+### `batch_contains_snapshot`
+
+```python
+def batch_contains_snapshot(self, keys: list[str], *, chunk_size: int = 900) -> dict[str, bool]
+```
+
+**1.8.0.dev0 (unreleased).** Checks key existence in one SQLite snapshot without decoding values or touching the cache. The result includes each distinct key once. Key order is unspecified. A stored `None` returns `True` and an absent key returns `False`. Use `chunk_size` (integer 1–900) to limit keys per query.
+
+```python
+flags = db.batch_contains_snapshot(["tax", "discount"])
+```
+
+Requires v1 immediate persistence and an idle connection. See [snapshot reads](../../site/en/snapshot_reads.md) for supported modes, exceptions and examples.
 
 ### `batch_update`
 

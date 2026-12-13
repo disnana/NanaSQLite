@@ -309,24 +309,41 @@ def get_fresh(key: str, default: Any = None) -> Any
 def batch_get(keys: list[str]) -> dict[str, Any]
 ```
 
-1回の `SELECT IN (...)` クエリで複数のキーをDBから取得する。
+Reads cached entries first and fetches missing keys in batches. A single call can see values from different points in time.
 
-#### Parameter
 
-| Parameter | Type | Description |
-|---|---|---|
-| `keys` | `list[str]` |  |
+---
 
-#### Returns
+### `batch_get_snapshot`
 
-**Type:** `dict[str, Any]`
-
-::: tip Example
 ```python
-    results = db.batch_get(["user1", "user2", "user3"])
-    print(results)  # {"user1": {...}, "user2": {...}}
+def batch_get_snapshot(keys: list[str], *, require_all: bool = False, chunk_size: int = 900) -> dict[str, Any]
 ```
-:::
+
+**1.8.0.dev0 (unreleased).** Reads all keys from one SQLite snapshot, including across multiple queries. Bypasses the application cache and leaves it unchanged. The dictionary includes existing keys once each. Key order is unspecified. Stored JSON `null` appears as `None`. Set `require_all=True` to raise `KeyError` on the first missing key in input order. Use `chunk_size` (integer 1–900) to limit keys per query.
+
+```python
+quote = db.batch_get_snapshot(["price", "currency"], require_all=True)
+```
+
+Requires v1 immediate persistence and an idle connection. See [snapshot reads](/en/snapshot_reads.md) for supported modes, exceptions and examples.
+
+
+---
+
+### `batch_contains_snapshot`
+
+```python
+def batch_contains_snapshot(keys: list[str], *, chunk_size: int = 900) -> dict[str, bool]
+```
+
+**1.8.0.dev0 (unreleased).** Checks key existence in one SQLite snapshot without decoding values or touching the cache. The result includes each distinct key once. Key order is unspecified. A stored `None` returns `True` and an absent key returns `False`. Use `chunk_size` (integer 1–900) to limit keys per query.
+
+```python
+flags = db.batch_contains_snapshot(["tax", "discount"])
+```
+
+Requires v1 immediate persistence and an idle connection. See [snapshot reads](/en/snapshot_reads.md) for supported modes, exceptions and examples.
 
 
 ---
@@ -359,10 +376,11 @@ Atomically apply a shallow dictionary merge and return the stored value.
 ### `flush`
 
 ```python
-def flush(wait: bool = False) -> None
+def flush(wait: bool = False, *, check_errors: bool = False) -> None
 ```
 
 [v2 Feature] Explicitly flush the v2 engine's background buffer and queue to SQLite.
+With wait=True, pass check_errors=True to raise on unresolved failures.
 If v2_mode is False, this operates as a no-op.
 
 
@@ -1536,6 +1554,33 @@ def get_by_path(key: str, path: str)
     db.get_by_path("Bob", "$.score")
 ```
 :::
+
+
+---
+
+### `create_json_index`
+
+```python
+def create_json_index(path: str, *, order_by_key: bool = True, include_type: bool = False) -> str
+```
+
+Index a JSON field. Include its type to cover searches with ambiguous SQLite scalar values.
+
+
+---
+
+### `find_by`
+
+```python
+def find_by(path: str, value: str | int | float | None, *, limit: int = 100) -> list[str]
+```
+
+Find keys by scalar JSON value in key order.
+
+Booleans match only JSON booleans. Integer and real values compare numerically.
+None matches JSON null and missing paths. Non-finite filters are rejected.
+Reads SQLite rows visible to this connection.
+Call flush(wait=True, check_errors=True) first to include buffered writes.
 
 
 ---
