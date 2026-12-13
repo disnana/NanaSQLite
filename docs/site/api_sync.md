@@ -9,18 +9,19 @@ NanaSQLiteクラスの同期メソッド一覧です。
 ## NanaSQLite
 
 ```python
-class NanaSQLite(db_path: str, table: str = 'data', bulk_load: bool = False, optimize: bool = True, cache_size_mb: int = 64, strict_sql_validation: bool = True, validator: Any | None = None, coerce: bool = False, v2_mode: bool = False, v2_config: V2Config | None = None, *, json_backend: Literal['auto', 'json', 'orjson'] = 'auto', ttl_scope: Literal['cache', 'database'] | None = None, **kwargs: Any)
+class NanaSQLite(db_path: str, table: str = 'data', bulk_load: bool = False, optimize: bool = True, cache_size_mb: int = 64, strict_sql_validation: bool = True, validator: Any | None = None, coerce: bool = False, v2_mode: bool = False, v2_config: V2Config | None = None, *, json_backend: Literal['auto', 'json', 'orjson'] = 'auto', temp_store: Literal['default', 'file', 'memory'] | None = None, ttl_scope: Literal['cache', 'database'] | None = None, **kwargs: Any)
 ```
 
 NanaSQLiteデータベース接続を初期化します。
 
-`json_backend` と `ttl_scope` はキーワード専用です。`cache_strategy` など、署名にない設定は `**kwargs` で受け取ります。
+`json_backend`、`temp_store`、`ttl_scope` はキーワード専用です。`cache_strategy` など、署名にない設定は `**kwargs` で受け取ります。
 
 **パラメータ:**
 
 - `db_path` (str): SQLiteデータベースファイルのパス。
 - `table` (str, 任意): ストレージに使用するテーブル名。デフォルトは `"data"`。
 - `json_backend`（キーワード専用、1.8.0rc2）— 既定の `"auto"` は `orjson` をインポートできればそれを使い、なければ標準の `json` を使います。`"json"` と `"orjson"` を明示できます。
+- [1.8.0rc3 の `temp_store`](/scale_options.md) は `"default"`（SQLite のビルド時の既定）、`"file"`、`"memory"` を指定できます。既定の `None` は主接続で `optimize=True` なら MEMORY、`False` なら設定を変更しません。復元時も新しい接続に適用します。未知の値は `NanaSQLiteValidationError` になります。
 - `cache_strategy` は `"unbounded"`（既定）、`"lru"`、`"ttl"` から選びます。`cache_size` はキャッシュの件数、`cache_ttl` は TTL の秒数です。
 - `ttl_scope` は `cache_strategy="ttl", cache_ttl=60` などで使います。`"cache"` はキャッシュだけを失効させます。`"database"` は期限切れを検出した時に保存行が変わっていないかを確認し、削除を試みます。欠損の記録、容量による追い出し、キャッシュのクリアでは保存行を削除しません。
 - `ttl_scope=None`（既定）は従来の `cache_persistence_ttl` に従います。`False`（既定）は `"cache"`、`True` は `"database"` と同じです。両指定の矛盾、未知の値、TTL 以外での明示指定は `NanaSQLiteValidationError` になります。
@@ -322,6 +323,32 @@ DBのデータは削除せず、メモリ上のキャッシュのみ破棄しま
 
 ## データ管理
 
+### `iter_items`
+
+```python
+def iter_items(batch_size: int = 1000, *, after_key: str | None = None) -> Iterator[tuple[str, Any]]
+```
+
+キーと値をキー昇順でページごとに読み取ります。値を復号し、`after_read` を適用します。キャッシュには登録しません。
+
+V2 では開始時に書き戻し、未解決の失敗が残ると `NanaSQLiteDatabaseError` になります。ページ間で更新が見えるため、時点を固定した出力には検証済みのバックアップを使います。
+
+1.8.0rc3 では `after_key` に最後に処理したキーを渡すと、その次から再開できます。既定の `None` は先頭です。
+
+
+---
+
+### `iter_values`
+
+```python
+def iter_values(batch_size: int = 1000, *, after_key: str | None = None) -> Iterator[Any]
+```
+
+[1.8.0rc3 で追加](/scale_options.md)。ページ単位で読み込み、復号と `after_read` を適用した値をキー昇順で一つずつ返します。重複も保持します。キャッシュに追加しません。`after_key` は境界のキーを含みません。再開位置を記録するときは `iter_items` を使います。V2 では開始時に書き戻します。ページの間に変更が見える場合があります。
+
+
+---
+
 ### `iter_keys`
 
 ```python
@@ -601,7 +628,7 @@ def get_cache_stats() -> dict[str, Any]
 def batch_update(mapping: dict[str, Any]) -> None
 ```
 
-全件の検証と変換に成功してから、V1 では専用の 1 トランザクションで保存します。明示トランザクションの外で呼びます。V2 と `memory_first` では一括で書き戻しを受け付けますが、ディスクへの保存は複数回のコミットに分かれたり、失敗したりすることがあります。`db.flush(wait=True, check_errors=True)` で結果を確認します。
+全件を検証・変換した後、V1 では一つの取引で保存します。[1.8.0rc3](/scale_options.md)では `transaction()` 内でセーブポイントを使い、親子の変更を外側の取引で確定できます。RC2 では明示取引の外で呼びます。V2 と `memory_first` では一括で書き戻しを受け付けますが、ディスクへの保存は複数回のコミットに分かれたり、失敗したりすることがあります。`db.flush(wait=True, check_errors=True)` で結果を確認します。
 
 
 ---
@@ -614,7 +641,9 @@ def batch_update_partial(mapping: dict[str, Any]) -> dict[str, str]
 
 検証やシリアライズに失敗したキーを除外し、受け付けた分を一括処理します。拒否したキーと理由の辞書を返します。V2 の書き戻し結果は別途 `flush` で確認します。
 
-V1 では明示トランザクションの外で使います。TTL なしで組み込みの `UniqueHook("email", use_index=True)` だけを使う場合、新規の文字列キーに文字列の `email` を含む辞書を複数登録すると、既存値を一度集計して重複検査に再利用できます。先に受け付けた値が優先されます。既存キーの更新や型が混在する場合は通常の検査を使います。別接続も含めて一意性を保証するには SQL の `UNIQUE` 制約を使います。
+[1.8.0rc3 の V1](/scale_options.md) では `transaction()` 内でも採用分をセーブポイントで処理します。拒否だけでは外側の取引は取り消されません。RC2 では明示取引の外で呼びます。
+
+TTL なしで組み込みの `UniqueHook("email", use_index=True)` だけを使う場合、新規の文字列キーに文字列の `email` を含む辞書を複数登録すると、既存値を一度集計して重複検査に再利用できます。先に受け付けた値が優先されます。既存キーの更新や型が混在する場合は通常の検査を使います。別接続も含めて一意性を保証するには SQL の `UNIQUE` 制約を使います。
 
 
 ---
@@ -625,16 +654,7 @@ V1 では明示トランザクションの外で使います。TTL なしで組�
 def batch_delete(keys: list[str]) -> None
 ```
 
-一括削除（トランザクション + executemany使用で高速）
-
-v1.0.3rc5でexecutemanyによる最適化を追加。
-
-#### 引数名
-
-| 引数名 | 型 | 説明 |
-|---|---|---|
-| `keys` | `list[str]` | 削除するキーのリスト |
-
+V1 の単独呼び出しでは確定後にキャッシュへ反映します。[1.8.0rc3](/scale_options.md)では `transaction()` 内でセーブポイントを使い、外側の取引で確定します。RC2 では明示取引の外で呼びます。V2 では削除の書き戻しを予約します。
 
 
 ---
@@ -1706,17 +1726,6 @@ def add_hook(hook: NanaHook) -> None
 | 引数名 | 型 | 説明 |
 |---|---|---|
 | `hook` | `NanaHook` | Instantiated hook (e.g., CheckHook, UniqueHook, PydanticHook). |
-
-
-
----
-
-### `iter_items`
-
-```python
-def iter_items(batch_size: int = 1000) -> Iterator[tuple[str, Any]]
-```
-
 
 
 

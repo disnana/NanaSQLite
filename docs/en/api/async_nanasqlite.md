@@ -32,27 +32,30 @@ def __init__(
     v2_config: V2Config | None = None,
     *,
     json_backend: Literal["auto", "json", "orjson"] = "auto",
+    temp_store: Literal["default", "file", "memory"] | None = None,
     **kwargs: Any,
 ) -> None
 ```
 
 Initializes the AsyncNanaSQLite interface.
 
-Pass `json_backend` by keyword. Cache options including `ttl_scope` and `cache_strategy` are accepted through `**kwargs`.
+Pass `json_backend` and `temp_store` by keyword. Cache options including `ttl_scope` and `cache_strategy` are accepted through `**kwargs`.
 
 **Parameters:**
 
 - `db_path` (str): Path to the SQLite database file.
 - `table` (str, optional): Table name to use for storage. Defaults to `"data"`.
 - `json_backend` (keyword-only, 1.8.0rc2) — `"auto"` (default) uses `orjson` if importable, otherwise standard `json`. Set `"json"` or `"orjson"` to require a specific backend.
+- [`temp_store` in 1.8.0rc3](../../site/en/scale_options.md) accepts `"default"` (SQLite build default), `"file"` or `"memory"`. The default `None` uses MEMORY on the main connection with `optimize=True` and leaves its initial setting alone with `False`. Readers keep MEMORY when the option is `None`. Explicit settings apply to every reader. Restore configures new handles too. Invalid inputs raise `NanaSQLiteValidationError`.
 - Choose `"unbounded"` (default), `"lru"` or `"ttl"` for `cache_strategy`. Set `cache_size` in entries and `cache_ttl` in seconds.
 - Use `ttl_scope` with settings such as `cache_strategy="ttl", cache_ttl=60`. With `"cache"`, only the cached entry expires. With `"database"`, detection of expiry also triggers an attempt to delete the unchanged stored row. Cached misses, capacity evictions and cache clears never trigger row deletion.
 - `ttl_scope=None` (default) follows the existing `cache_persistence_ttl` setting. `False` (default) means `"cache"` and `True` means `"database"`. Conflicting settings, unknown values and explicit scopes on non-TTL caches raise `NanaSQLiteValidationError`.
 - Deadlines live in memory. A restart or another connection's changes can prevent deletion. A byte-identical rewrite can go undetected if SQLite records no change. For strict retention, store a deadline in a SQL column and check it on reads and deletes.
 - `max_workers` (int, optional): Maximum number of threads in the thread pool. Defaults to `5`.
-- Set `max_pending_operations` to a positive integer to bound queued and running work across the parent and its children. With this limit enabled, `admission_timeout` sets a deadline in seconds for admission and for waiting before a transaction starts. Running jobs have no execution deadline from this setting.
-- `read_pool_size` (int, optional): Size of the dedicated read-only connection pool. Defaults to `0` (disabled).
-  - `aget` and snapshot reads use the main connection. During explicit transactions `fetch_one`, `fetch_all` and the `query` methods also use it so they can see the transaction’s own pending changes.
+- `max_pending_operations` takes a positive integer to bound queued and running jobs across the parent and children. `None` (default) leaves submissions unbounded.
+- `admission_timeout` limits the wait for a slot and for earlier jobs before a transaction or restore. `None` waits indefinitely. Any other value requires `max_pending_operations`. Choose a positive finite number of seconds or, in RC3, `0` to raise `asyncio.TimeoutError` immediately when full. SQL execution time is independent.
+- `read_pool_size` defaults to `0` (disabled). A positive size requires a database file. In RC3, an in-memory database or empty path with a positive pool size raises `ValueError` at construction.
+  - Only `fetch_one`, `fetch_all`, `query` and `query_with_pagination` on the parent use pooled readers outside explicit transactions. Child tables, transactions and snapshot reads use the main connection. `aget` uses the cache or main connection.
 - `lock_timeout` (float | None, optional): Maximum number of seconds to wait for the internal lock. If the lock cannot be acquired within this time, `NanaSQLiteLockError` is raised. `None` (default) waits indefinitely. Sub-tables inherit the parent setting.
 - `strict_sql_validation`, `allowed_sql_functions`, etc.: Same security parameters as `NanaSQLite`.
 - `validator` (dict | Schema | None, optional): A validkit-py validation schema. Behaves identically to the `validator` parameter of `NanaSQLite`. Validates values on every write and raises `NanaSQLiteValidationError` on schema violations. Requires `pip install nanasqlite[validation]`. (v1.3.4b2+)
@@ -301,12 +304,36 @@ async for key in db.iter_keys(batch_size=250, after_key="job:01"):
 ### `aiter_items`
 
 ```python
-async def aiter_items(self, batch_size: int = 1000) -> AsyncIterator[tuple[str, Any]]
+async def aiter_items(self, batch_size: int = 1000, *, after_key: str | None = None) -> AsyncIterator[tuple[str, Any]]
 ```
 
 Reads key-value pairs in ascending key order, one page at a time. Decodes values and applies `after_read` without filling the cache.
 
 In V2, iteration flushes pending writes first and raises `NanaSQLiteDatabaseError` if failures remain. Later pages can see concurrent changes. For a stable export, iterate over a verified backup.
+
+In 1.8.0rc3, pass the last processed key as `after_key` to resume strictly after it. The default `None` starts at the beginning. The `iter_items` alias also returns an async iterator. Use `async for` without `await`.
+
+### `aiter_values`
+
+```python
+async def aiter_values(self, batch_size: int = 1000, *, after_key: str | None = None) -> AsyncIterator[Any]
+```
+
+[New in 1.8.0rc3](../../site/en/scale_options.md). Reads one page at a time and yields individual decoded values in key order, retaining duplicates. Applies `after_read` without filling the cache. `after_key` excludes the boundary key. Choose `aiter_items` to save a resume key. V2 flushes before iteration. Later pages can see intervening changes. The `iter_values` alias also returns an async iterator. Use `async for` without `await`.
+
+### `get_admission_stats`
+
+```python
+def get_admission_stats(self) -> dict[str, int | float | None]
+```
+
+[New in 1.8.0rc3](../../site/en/scale_options.md). Call without `await` on the owning event loop. Returns a copy of the counters shared by the parent and children.
+
+- `max_pending_operations` and `admission_timeout` are the configured settings. `waiting` counts current slot waiters. `active` counts outstanding submitted jobs.
+- `admitted` counts submitted jobs. `timed_out` counts slot timeouts including immediate refusals. Waiting for earlier jobs before transaction start or restore is excluded.
+- `cancelled_waiting` and `cancelled_active` count caller cancellations while waiting for a slot and after submission. Submitted work may continue.
+
+Counts individual executor jobs, including transaction and restore jobs. Excludes initialization, close and cache-only reads.
 
 ### `get_cache_stats`
 
@@ -328,7 +355,7 @@ You can also call this method as `aget_cache_stats`.
 async def batch_update(self, mapping: dict[str, Any]) -> None
 ```
 
-Validates and converts all entries first. V1 saves them in its own transaction. Call outside an explicit transaction. V2 and `memory_first` accept the batch for write-back together. Persistence may span multiple commits or fail later. Check the outcome with `await db.flush(wait=True, check_errors=True)`.
+Validates and converts all entries first. V1 commits a standalone call in one transaction. In [1.8.0rc3](../../site/en/scale_options.md), a batch inside `transaction()` uses a savepoint. The outer transaction commits parent and child changes. On RC2, call outside an explicit transaction. V2 and `memory_first` accept the batch for write-back together. Persistence may span multiple commits or fail later. Check the outcome with `await db.flush(wait=True, check_errors=True)`.
 
 You can also call this method as `abatch_update`.
 
@@ -340,7 +367,9 @@ async def batch_update_partial(self, mapping: dict[str, Any]) -> dict[str, str]
 
 Processes accepted entries as a batch and returns a dictionary mapping rejected keys to validation or serialization errors. Check V2 persistence separately with `flush`.
 
-In V1 call outside an explicit transaction. With TTL disabled and the built-in `UniqueHook("email", use_index=True)` as the only hook, a batch of new string keys and dictionaries with string email addresses can reuse one scan of existing values for duplicate checks. The first accepted value wins. Updates and mixed types use the ordinary checks. Use a SQL `UNIQUE` constraint to enforce uniqueness across connections.
+In [1.8.0rc3](../../site/en/scale_options.md), V1 uses a savepoint for accepted changes inside `transaction()`. Rejections alone leave the transaction active. On RC2, call outside an explicit transaction.
+
+With TTL disabled and the built-in `UniqueHook("email", use_index=True)` as the only hook, a batch of new string keys and dictionaries with string email addresses can reuse one scan of existing values for duplicate checks. The first accepted value wins. Updates and mixed types use the ordinary checks. Use a SQL `UNIQUE` constraint to enforce uniqueness across connections.
 
 You can also call this method as `abatch_update_partial`.
 
@@ -360,7 +389,7 @@ You can also call this method as `aflush`.
 async def batch_delete(self, keys: list[str]) -> None
 ```
 
-V1 deletes in its own transaction and updates the cache after a successful commit. Call outside an explicit transaction. V2 schedules deletes for write-back.
+In V1 a standalone delete updates the cache after commit. In [1.8.0rc3](../../site/en/scale_options.md), a batch inside `transaction()` uses a savepoint and the outer transaction decides when to commit. On RC2, call outside an explicit transaction. V2 schedules deletes for write-back.
 
 You can also call this method as `abatch_delete`.
 
@@ -396,7 +425,11 @@ Backs up the database. By default it flushes pending writes, refuses unresolved 
 async def arestore(self, source_path: str) -> None
 ```
 
-Restores a file database from a backup. Finish any transaction first and call from the parent that owns the connection. Descendants switch to the new connection and clear their caches.
+Restore a file database from the backup at `source_path`. Finish transactions and scans, close other clients and call `await db.arestore(source_path)` on the parent. The existing child tables share the new connection and clear their caches. In [1.8.0rc3](../../site/en/rc3.md), the parent waits for admitted jobs, closes the pooled readers and reopens them after restore.
+
+- Calling from a child raises `NanaSQLiteConnectionError`. An active transaction or new operations during restore raise `NanaSQLiteTransactionError`.
+- If `admission_timeout` expires before submission, `asyncio.TimeoutError` is raised and restore has not started. Cancellation after submission waits for the worker. Check the result before retrying.
+- If the pool cannot reopen, close and reopen the client after `NanaSQLiteConnectionError`. For the RC2 workaround, see the [async guide](../../site/en/async_guide.md).
 
 ### `abatch_get`
 
