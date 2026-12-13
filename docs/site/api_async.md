@@ -27,7 +27,7 @@ AsyncNanaSQLiteインターフェースを初期化します。
 - 期限はメモリ上にのみ存在します。再起動や別接続の更新によって削除を見送る場合があります。SQLite に変更が記録されない同一内容の再保存は検出できないことがあります。期限を厳守するには SQL 表に期限を保存し、取得・削除の両方で照合してください。
 - `max_workers` (int, 任意): スレッドプールの最大スレッド数。デフォルトは `5`。
 - `max_pending_operations` に正の整数を指定すると、親子が共有する受付済みの実行待ち・実行中の件数を制限します。`admission_timeout` はその受付と取引開始前の待機期限（秒）です。指定には `max_pending_operations` が必要です。処理自体の制限時間は設定しません。
-- `read_pool_size` (int, 任意): 専用の読み取り専用接続プールのサイズ。デフォルトは `0`（無効）。
+- `read_pool_size` (int, 任意): 専用の読み取り専用接続プールのサイズ。デフォルトは `0`（無効）。 ファイル DB の SQL 読み取り用です。`aget` は主接続またはキャッシュを使います。メモリ DB では 0 を指定します。
   - `aget` とスナップショット読み取りは主接続を使います。明示トランザクション中は `fetch_one` / `fetch_all` / `query` 系も主接続を使い、同じ取引の未確定値を読み取れます。
 - `lock_timeout` (float | None, 任意): 内部ロック取得の最大待機秒数。指定時間内にロックを取得できない場合は `NanaSQLiteLockError` を送出します。`None`（デフォルト）は無制限待機。サブテーブルは親の設定を継承します。
 - `strict_sql_validation` など: `NanaSQLite` と同じセキュリティパラメータ。
@@ -2766,7 +2766,11 @@ async def abackup(target_path: str, *, verify: bool = True, flush: bool = True, 
 async def arestore(source_path: str) -> None
 ```
 
-非同期で指定のパスからデータベースをリストアします。
+他の接続を閉じてから親の arestore() で復元し、SQL 読取プールを再作成します。
+受付済み処理の完了を admission_timeout まで待ちます。復元中の親子の新規操作は
+NanaSQLiteTransactionError になります。投入後に取り消しても復元は完了し得ます。
+処理終了を待ってから結果を確認してください。プール再作成失敗による
+NanaSQLiteConnectionError が出た場合は接続を閉じて開き直してください。
 
 #### 引数名
 

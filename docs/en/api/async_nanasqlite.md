@@ -51,7 +51,7 @@ Pass `json_backend` by keyword. Cache options including `ttl_scope` and `cache_s
 - Deadlines live in memory. A restart or another connection's changes can prevent deletion. A byte-identical rewrite can go undetected if SQLite records no change. For strict retention, store a deadline in a SQL column and check it on reads and deletes.
 - `max_workers` (int, optional): Maximum number of threads in the thread pool. Defaults to `5`.
 - Set `max_pending_operations` to a positive integer to bound queued and running work across the parent and its children. With this limit enabled, `admission_timeout` sets a deadline in seconds for admission and for waiting before a transaction starts. Running jobs have no execution deadline from this setting.
-- `read_pool_size` (int, optional): Size of the dedicated read-only connection pool. Defaults to `0` (disabled).
+- `read_pool_size` (int, optional): Size of the dedicated read-only connection pool. Defaults to `0` (disabled). For SQL reads on database files. `aget` uses the main connection or cache. Use 0 for in-memory databases.
   - `aget` and snapshot reads use the main connection. During explicit transactions `fetch_one`, `fetch_all` and the `query` methods also use it so they can see the transaction’s own pending changes.
 - `lock_timeout` (float | None, optional): Maximum number of seconds to wait for the internal lock. If the lock cannot be acquired within this time, `NanaSQLiteLockError` is raised. `None` (default) waits indefinitely. Sub-tables inherit the parent setting.
 - `strict_sql_validation`, `allowed_sql_functions`, etc.: Same security parameters as `NanaSQLite`.
@@ -397,6 +397,8 @@ async def arestore(self, source_path: str) -> None
 ```
 
 Restores a file database from a backup. Finish any transaction first and call from the parent that owns the connection. Descendants switch to the new connection and clear their caches.
+
+Close other clients and call `await db.arestore(path)` on the parent. The fix waits for admitted operations and rebuilds the read pool. New requests during restore raise `NanaSQLiteTransactionError`. On 1.8.0rc2 close all clients and restore on a dedicated connection with `read_pool_size=0`, then reopen clients to avoid stale reads.
 
 ### `abatch_get`
 
