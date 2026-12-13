@@ -382,6 +382,8 @@ class _ConnectionState:
 
     def __init__(self) -> None:
         self.owner: NanaSQLite | None = None
+        self.rollback_only = False
+        self.batch_depth = 0
         self.tables: weakref.WeakSet[NanaSQLite] = weakref.WeakSet()
 
 
@@ -1146,6 +1148,9 @@ class NanaSQLite(MutableMapping):
                 "If you obtained this instance via .table(), ensure the primary "
                 "NanaSQLite instance remains open during usage."
             )
+
+        if self._connection_state.rollback_only:
+            raise NanaSQLiteTransactionError("Batch aborted the transaction. Roll back on the opening table.")
 
     def _format_key_validation_error_message(self, key: str, exc: Exception) -> str:
         """Build a standard bilingual validation message for a specific key."""
@@ -2814,11 +2819,83 @@ class NanaSQLite(MutableMapping):
                 if callback is not None:
                     callback(self, key, old_value)
 
+    @contextmanager
+    def _batch_scope(self) -> Iterator[None]:
+        """Enclose V1 hooks, SQL and cache publication when joining a managed transaction."""
+        with self._acquire_lock():
+            conn = self._connection
+            state = self._connection_state
+            if state.owner is None:
+                if not conn.getautocommit():
+                    raise NanaSQLiteTransactionError("Batch refused inside an unmanaged SQLite transaction.")
+                yield
+                return
+            if conn.getautocommit():
+                state.rollback_only = True
+                self._invalidate_transaction_caches()
+                raise NanaSQLiteTransactionError("The SQLite transaction has already ended.")
+
+            # SQLite resolves repeated names from the innermost savepoint.
+            conn.execute("SAVEPOINT nanasqlite_batch")
+            state.batch_depth += 1
+            try:
+                yield
+                conn.execute("RELEASE nanasqlite_batch")
+            except BaseException:
+                self._rollback_batch()
+                raise
+            finally:
+                state.batch_depth -= 1
+
+    def _rollback_batch(self) -> None:
+        """Undo the innermost batch, or require outer rollback after a fatal SQLite error."""
+        conn = self._connection
+        try:
+            # RAISE(ROLLBACK) and some I/O errors can end the outer transaction.
+            # Keep ownership until rollback() so catching the error cannot turn
+            # subsequent writes into accidental autocommits.
+            if conn.getautocommit():
+                self._connection_state.rollback_only = True
+            else:
+                conn.execute("ROLLBACK TO nanasqlite_batch")
+                conn.execute("RELEASE nanasqlite_batch")
+        except BaseException:
+            self._connection_state.rollback_only = True
+            raise
+        finally:
+            self._invalidate_transaction_caches()
+
+    def _execute_batch(self, sql: str, params: list[tuple[str, str | bytes]] | list[tuple[str]]) -> None:
+        """Run prepared V1 changes with the shared lock held."""
+        conn = self._connection
+        if self._connection_state.batch_depth:
+            # A partial validator may have caught an exception from a nested hook.
+            self._check_connection()
+            if conn.getautocommit():
+                raise NanaSQLiteTransactionError("The SQLite transaction has already ended.")
+            conn.executemany(sql, params)
+            return
+
+        # Standalone calls acquire the writer only after preparing all values.
+        # A failed BEGIN never grants ownership of an existing transaction.
+        conn.execute(_BEGIN_IMMEDIATE)
+        try:
+            conn.executemany(sql, params)
+            conn.execute("COMMIT")
+        except BaseException:
+            try:
+                if not conn.getautocommit():
+                    conn.execute("ROLLBACK")
+            finally:
+                self._invalidate_transaction_caches()
+            raise
+
     def batch_update(self, mapping: dict[str, Any]) -> None:
         """
         一括書き込み（トランザクション + executemany使用で超高速）
 
         V1 は全件を準備し、一つのトランザクションで保存します。
+        明示取引中はセーブポイントを使い、確定は外側の取引に委ねます。
         V2 は全件の変換成功後に一括で書き戻しキューへ渡します。ディスクへの
         反映は別処理で、複数チャンクの確定や失敗があり得ます。
         個別に不正な値を除外する場合は batch_update_partial() を使ってください。
@@ -2873,7 +2950,7 @@ class NanaSQLite(MutableMapping):
         # TOCTOU race where two concurrent threads both pass before_write and write
         # conflicting values.  Serialization also happens inside the lock because it must
         # follow hook transformations (e.g. PydanticHook may change the value type).
-        with self._acquire_lock():
+        with self._batch_scope():
             # BUG-02 fix: always use hook-returned values regardless of self._coerce.
             if hooks:
                 # コピーオンライト: 変更が検出された場合のみ新しい dict を割り当てる。
@@ -2892,14 +2969,7 @@ class NanaSQLite(MutableMapping):
             old_values = self._batch_old_values(iter(mapping))
             self._validate_batch_hooks(mapping)
             params = [(key, self._serialize(value)) for key, value in mapping.items()]
-            cursor = self._connection.cursor()
-            cursor.execute(_BEGIN_IMMEDIATE)
-            try:
-                cursor.executemany(self._sql_kv_insert, params)
-                cursor.execute("COMMIT")
-            except Exception:
-                cursor.execute("ROLLBACK")
-                raise
+            self._execute_batch(self._sql_kv_insert, params)
             self._notify_batch_write_success(mapping, old_values)
             self._update_cache_batch(mapping)
 
@@ -2910,6 +2980,7 @@ class NanaSQLite(MutableMapping):
         `batch_update()` のアトミック契約は維持したまま、各キーを個別に準備し、
         バリデーションまたはシリアライズに失敗したキーだけをスキップして残りを書き込む。
         返り値は、拒否されたキーとその理由の辞書。
+        V1 の明示取引中、SQL 失敗時は受理したキーをまとめて取り消します。
 
         Args:
             mapping: 書き込むキーと値のdict
@@ -2923,7 +2994,10 @@ class NanaSQLite(MutableMapping):
         """
         # 検証から保存まで同じロックを保持し、他の writer による競合を防ぐ。
         # v2 retains its existing staged-write / non-strict uniqueness contract.
-        with nullcontext() if self._v2_mode else self._acquire_lock():
+        if not mapping:
+            return {}
+        self._check_connection()
+        with nullcontext() if self._v2_mode else self._batch_scope():
             return self._batch_update_partial_impl(mapping)
 
     def _partial_unique_state(self, mapping: dict[str, Any]) -> tuple[str, set[str]] | None:
@@ -2960,11 +3034,6 @@ class NanaSQLite(MutableMapping):
         return field, occupied
 
     def _batch_update_partial_impl(self, mapping: dict[str, Any]) -> dict[str, str]:
-        if not mapping:
-            return {}
-
-        self._check_connection()
-
         params: list[tuple[str, str | bytes]] = []
         accepted_values: dict[str, Any] = {}
         failed: dict[str, str] = {}
@@ -3018,18 +3087,10 @@ class NanaSQLite(MutableMapping):
             self._notify_batch_write_success(accepted_values, old_values)
             return failed
 
-        with self._acquire_lock():
-            old_values = self._batch_old_values(iter(accepted_values))
-            cursor = self._connection.cursor()
-            cursor.execute(_BEGIN_IMMEDIATE)
-            try:
-                cursor.executemany(self._sql_kv_insert, params)
-                cursor.execute("COMMIT")
-            except Exception:
-                cursor.execute("ROLLBACK")
-                raise
-            self._notify_batch_write_success(accepted_values, old_values)
-            self._update_cache_batch(accepted_values)
+        old_values = self._batch_old_values(iter(accepted_values))
+        self._execute_batch(self._sql_kv_insert, params)
+        self._notify_batch_write_success(accepted_values, old_values)
+        self._update_cache_batch(accepted_values)
 
         return failed
 
@@ -3038,6 +3099,7 @@ class NanaSQLite(MutableMapping):
         一括削除（トランザクション + executemany使用で高速）
 
         v1.0.3rc5でexecutemanyによる最適化を追加。
+        V1 の明示取引中はセーブポイントを使い、確定は外側の取引に委ねます。
 
         Args:
             keys: 削除するキーのリスト
@@ -3067,7 +3129,7 @@ class NanaSQLite(MutableMapping):
         # SEC-05 (BUG-03 batch_delete fix): hooks are called inside the lock for
         # consistency with __delitem__ non-v2 path.  self._lock is a threading.RLock
         # so reentrant calls from hooks succeed without deadlock.
-        with self._acquire_lock():
+        with self._batch_scope():
             old_values = self._batch_old_values(iter(keys))
             # PERF-22: Only iterate keys for before_delete hooks; skip entirely when
             # no hooks are registered (the common case).  This avoids O(n) Python
@@ -3076,21 +3138,7 @@ class NanaSQLite(MutableMapping):
                 for key in old_values:
                     for hook in self._hooks:
                         hook.before_delete(self, key)
-            cursor = self._connection.cursor()
-            cursor.execute(_BEGIN_IMMEDIATE)
-            try:
-                # executemany用のタプルリストを作成
-                params = [(key,) for key in keys]
-                cursor.executemany(self._sql_kv_delete, params)
-                cursor.execute("COMMIT")
-            except BaseException:
-                try:
-                    if not self._connection.getautocommit():
-                        self._connection.execute("ROLLBACK")
-                finally:
-                    self.clear_cache()
-                    self._invalidate_hook_indexes()
-                raise
+            self._execute_batch(self._sql_kv_delete, [(key,) for key in keys])
             # A busy COMMIT can still fail after every DELETE has succeeded.
             if self._lru_mode:
                 for key in keys:
@@ -4905,6 +4953,8 @@ class NanaSQLite(MutableMapping):
             ) from e
 
     def _require_transaction_owner(self) -> None:
+        if self._connection_state.batch_depth:
+            raise NanaSQLiteTransactionError("Cannot end the outer transaction from a batch hook.")
         if not self._in_transaction:
             raise NanaSQLiteTransactionError(
                 "No transaction in progress. Call begin_transaction() first or use the transaction() context manager."
@@ -4950,17 +5000,20 @@ class NanaSQLite(MutableMapping):
             NanaSQLiteConnectionError: 接続が閉じられている場合
             NanaSQLiteDatabaseError: ロールバックに失敗した場合
         """
-        self._check_connection()
+        if not self._connection_state.rollback_only:
+            self._check_connection()
 
         try:
             with self._acquire_lock():
                 self._require_transaction_owner()
                 try:
-                    self._connection.execute("ROLLBACK")
+                    if not (self._connection_state.rollback_only and self._connection.getautocommit()):
+                        self._connection.execute("ROLLBACK")
                 finally:
                     # Preserve ownership if SQLite still needs an explicit rollback.
                     if self._connection.getautocommit():
                         self._in_transaction = False
+                        self._connection_state.rollback_only = False
                     self._invalidate_transaction_caches()
         except apsw.Error as e:
             raise NanaSQLiteDatabaseError(
