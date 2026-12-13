@@ -40,9 +40,7 @@ from .cache import CacheType
 from .compat import (
     HAS_ORJSON as HAS_ORJSON,  # noqa: F401
 )
-from .compat import (
-    HAS_VALIDKIT as HAS_VALIDKIT,  # noqa: F401
-)
+from .compat import HAS_VALIDKIT as HAS_VALIDKIT
 from .compat import (
     EllipsisType as EllipsisType,  # noqa: F401
 )
@@ -163,6 +161,12 @@ class AsyncNanaSQLite:
             **kwargs: その他の設定項目のための可変引数 (allowed_sql_functions, cache_ttl 等)
         """
         self._json_backend = _resolve_json_backend(json_backend)
+        # Match the sync constructor before allocating the executor or deferring I/O.
+        if validator is not None and not HAS_VALIDKIT:
+            raise ImportError(
+                "The 'validkit-py' library is required for validation. "
+                "Install it with: pip install nanasqlite[validation]"
+            )
         # Extract parameters from kwargs for backward compatibility and internal use
         thread_name_prefix = kwargs.get("thread_name_prefix", "AsyncNanaSQLite")
         cache_strategy = kwargs.get("cache_strategy", CacheType.UNBOUNDED)

@@ -2071,8 +2071,9 @@ class NanaSQLite(MutableMapping):
             # transaction() reserves a writer. DEFERRED starts a read snapshot
             # only on the first SELECT, without taking the WAL writer slot.
             columns = "key, value" if values else "key"
-            conn.execute("BEGIN DEFERRED")
             try:
+                # BEGIN can be interrupted after SQLite disables autocommit.
+                conn.execute("BEGIN DEFERRED")
                 cursor = conn.cursor()
                 try:
                     for start in range(0, len(requested), size):
@@ -2089,7 +2090,14 @@ class NanaSQLite(MutableMapping):
                     cursor.close()
             finally:
                 if not conn.getautocommit():
-                    conn.execute("ROLLBACK")
+                    try:
+                        conn.execute("ROLLBACK")
+                    except (apsw.InterruptError, KeyboardInterrupt):
+                        # Retry cleanup once if the interruption left our
+                        # transaction open. The caller still sees the error.
+                        if not conn.getautocommit():
+                            conn.execute("ROLLBACK")
+                        raise
 
         # Release the reader before running custom decoders or decryption.
         if not values:

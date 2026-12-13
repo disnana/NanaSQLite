@@ -84,6 +84,15 @@ async def test_async_validator_raises_import_error_when_validkit_missing(tmp_pat
         AsyncNanaSQLite(str(tmp_path / "async_err.db"), validator={"key": "value"})
 
 
+def test_async_validator_requires_dependency_before_lazy_initialization(tmp_path, monkeypatch):
+    """Exercise the missing extra even on CI workers with validkit installed."""
+    monkeypatch.setattr("nanasqlite.async_core.HAS_VALIDKIT", False)
+    path = tmp_path / "not-opened.db"
+    with pytest.raises(ImportError, match="validkit-py"):
+        AsyncNanaSQLite(str(path), validator={})
+    assert not path.exists()
+
+
 # ========================== table() per-table validator tests ==========================
 
 

@@ -142,6 +142,38 @@ def test_snapshot_error_releases_transaction_without_publishing_partial_results(
         assert reader.batch_get_snapshot(keys) == updated
 
 
+@pytest.mark.parametrize("method", ["batch_get_snapshot", "batch_contains_snapshot"])
+@pytest.mark.parametrize("phase", ["after_begin", "before_rollback"])
+def test_snapshot_interrupted_at_transaction_boundary_restores_autocommit(tmp_path, method, phase):
+    path = str(tmp_path / "boundary.db")
+    with NanaSQLite(path) as reader, NanaSQLite(path) as observer:
+        conn = reader._connection
+        # Place a single interruption at a precise boundary without relying on
+        # the number of VM instructions used by a particular SQLite version.
+        def after_statement(sql, elapsed):
+            if phase == "after_begin" and sql.startswith("BEGIN"):
+                raise apsw.InterruptError("after BEGIN")
+
+        def before_statement(cursor, sql, bindings):
+            if phase == "before_rollback" and sql == "ROLLBACK":
+                conn.setexectrace(None)
+                raise apsw.InterruptError("before ROLLBACK")
+            return True
+
+        conn.setprofile(after_statement)
+        conn.setexectrace(before_statement)
+        try:
+            with pytest.raises(apsw.InterruptError):
+                getattr(reader, method)(["k"])
+        finally:
+            conn.setprofile(None)
+            conn.setexectrace(None)
+        assert conn.getautocommit()
+        assert conn.txn_state() == apsw.SQLITE_TXN_NONE
+        reader["k"] = 1
+        assert observer["k"] == 1
+
+
 def test_snapshot_require_all_uses_first_missing_key_in_request_order():
     with NanaSQLite(":memory:") as db:
         db["present"] = None
