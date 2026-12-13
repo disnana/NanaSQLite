@@ -6,6 +6,10 @@
 
 ## 日本語
 
+### 未リリース
+
+- `batch_get_snapshot()` と `batch_contains_snapshot()` の同期・非同期版で、入力に同じ文字列キーが多い場合にチャンクをまたぐ重複照会を省けるようにしました。従来どおり、読み取り時点は呼び出しごとに一つです。値の取得で `require_all=True` を指定すると、入力順で最初の欠損キーを報告します。[重複キーを含む読み取り](docs/site/snapshot_reads.md)
+
 ### [1.8.0rc3] - 2026-12-13
 
 **未公開のリリース候補です（2026-12-13 UTC）。** DB のコピーで [RC2 からの移行と復元の確認](docs/site/rc3.md)をお試しください。[大量データの処理と非同期の受付制御](docs/site/scale_options.md)に用途別の選び方とコード例があります。
@@ -1439,6 +1443,10 @@
 
 
 ## English
+
+### Unreleased
+
+- The sync and async versions of `batch_get_snapshot()` and `batch_contains_snapshot()` can now skip redundant SQLite lookups across chunks when many input strings repeat. Each call still uses one snapshot. When reading values, `require_all=True` still reports the first missing key in input order. See [snapshot reads with repeated keys](docs/site/en/snapshot_reads.md).
 
 ### [1.8.0rc3] - 2026-12-13
 

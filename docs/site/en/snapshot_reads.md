@@ -2,7 +2,7 @@
 
 NOCASE tables preserve each requested spelling. Use `count_present` if you only need the count. [Choosing an operation and upgrading to RC2](./rc2)
 
-**Available in 1.8.0rc2 (release candidate, 2026-12-13).** Combining an old price with a new currency can produce a quote that never existed. Write the pair in one `batch_update()` call and read it in one `batch_get_snapshot()` call.
+**The examples work with both 1.8.0rc2 and 1.8.0rc3.** Combining an old price with a new currency can produce a quote that never existed. Write the pair in one `batch_update()` call and read it in one `batch_get_snapshot()` call.
 
 ## Choose a read operation
 
@@ -64,6 +64,12 @@ with NanaSQLite(":memory:") as db:
 
 Each call sees its own snapshot. If you need both presence and values at one point in time, call `batch_get_snapshot(keys)` once and test membership in its result. A prior presence check cannot reserve a key for a subsequent write.
 
+### Repeated keys
+
+If a `NOCASE` table contains `Alice`, passing `["Alice", "alice", "Alice"]` to `batch_contains_snapshot()` returns `{"Alice": True, "alice": True}`. Use `count_present()` if you only need the number of distinct input spellings that match. Here it returns `2`.
+
+**Unreleased, after RC3.** Both snapshot methods and their async equivalents can skip keys already checked in earlier chunks of the same call. The number of SQL queries can vary with the input. Use one call for related keys so they share a snapshot.
+
 ## Read asynchronously
 
 ```python
@@ -88,7 +94,7 @@ Pass all related keys in a single `await`. Each call gets its own snapshot, even
 ## Scope and limits
 
 - One call locks the current connection and starts a short `BEGIN DEFERRED` transaction on a single table. The first read fixes the snapshot. A commit by another connection between queries stays out of the result. A newer version can exist by the time you receive the result.
-- Each query binds up to `min(chunk_size, connection_variable_limit)` input keys including duplicates. Both methods accept `chunk_size` as a keyword (default 900). A smaller value may increase the number of queries.
+- Each chunk contains up to `min(chunk_size, connection_variable_limit)` input keys, including duplicates. Both methods accept `chunk_size` as a keyword (default 900). A smaller value may increase the number of queries.
 - If the writer commits the price and currency separately, a reader can observe the intermediate state. Group related writes in [one transaction](./transaction_guide.md).
 - Use v1 immediate persistence with the default unbounded cache or LRU. Encryption and both `manual` and `auto` cache consistency modes are supported.
 - After fetching the last row, the method ends the read transaction and releases the connection lock before decryption and JSON decoding.

@@ -198,6 +198,87 @@ def test_contains_snapshot_freezes_input_and_skips_decoding():
         assert result["missing"] is False
 
 
+@pytest.mark.parametrize("contains", [False, True], ids=["get", "contains"])
+def test_snapshot_skips_repeated_bindings_but_keeps_one_view_and_requested_spellings(tmp_path, contains):
+    path = str(tmp_path / "duplicates.db")
+    conn = apsw.Connection(path)
+    conn.execute("CREATE TABLE data(key TEXT COLLATE NOCASE PRIMARY KEY, value TEXT NOT NULL)")
+    conn.close()
+    with NanaSQLite(path) as writer, NanaSQLite(path) as reader:
+        writer.batch_update({"Alice": None, "next": 42})
+        reader._connection.limit(apsw.SQLITE_LIMIT_VARIABLE_NUMBER, 2)
+        keys = ["alice", "z"] * 32 + ["ALICE", "z", "a", "next"] * 16
+
+        def change_after_first_chunk():
+            keys.clear()
+            writer.clear()
+
+        snapshot = reader.batch_contains_snapshot if contains else reader.batch_get_snapshot
+        with before_select(reader, 2, change_after_first_chunk) as sizes:
+            result = snapshot(keys)
+        assert sizes == [2, 1, 2]
+        if contains:
+            assert result == {"alice": True, "ALICE": True, "next": True, "z": False, "a": False}
+        else:
+            assert result == {"alice": None, "ALICE": None, "next": 42}
+        assert reader._connection.getautocommit()
+        assert reader._cache.size == 0
+        assert reader.batch_get_snapshot(["alice", "next"]) == {}
+
+
+def test_repeated_snapshot_keys_preserve_first_missing_and_fallback_after_many_distinct_keys():
+    with NanaSQLite(":memory:") as db:
+        keys = ["present"] * 64 + [f"k{i}" for i in range(1024)] + ["late", "present"]
+        values = dict.fromkeys(keys)
+        db.batch_update(values)
+        assert db.batch_get_snapshot(keys, require_all=True, chunk_size=128) == values
+        assert db.batch_contains_snapshot(keys, chunk_size=128) == dict.fromkeys(keys, True)
+        for requested in (keys[:64], keys):
+            with pytest.raises(KeyError) as exc:
+                db.batch_get_snapshot([*requested, "z", "a", "z"], require_all=True, chunk_size=2)
+            assert exc.value.args == ("z",)
+            assert db._connection.getautocommit()
+
+
+def test_snapshot_does_not_hash_string_subclasses_to_filter_bindings():
+    hashes = []
+
+    class TrackedKey(str):
+        # Preserve the str equality/hash contract while recording hash calls.
+        def __eq__(self, other):
+            return super().__eq__(other)
+
+        def __hash__(self):
+            hashes.append(str(self))
+            return super().__hash__()
+
+    with NanaSQLite(":memory:") as db:
+        db.batch_update({"a": 1, "b": 2})
+        key = TrackedKey("b")
+        assert key == "b"
+        assert hash(key) == hash("b")
+        hashes.clear()
+        keys = ["a"] * 64 + [key]
+        # One binding per query never needed hashing for the value lookup.
+        assert db.batch_get_snapshot(keys, chunk_size=1) == {"a": 1, "b": 2}
+        assert hashes == []
+        assert db.batch_contains_snapshot(keys, chunk_size=1) == {"a": True, "b": True}
+        assert hashes == ["b"]  # setdefault after the transaction
+
+
+@pytest.mark.parametrize("contains", [False, True], ids=["get", "contains"])
+def test_duplicate_filter_does_not_mask_sql_length_error(contains):
+    with NanaSQLite(":memory:") as db:
+        db._connection.limit(apsw.SQLITE_LIMIT_SQL_LENGTH, 150)
+        snapshot = db.batch_contains_snapshot if contains else db.batch_get_snapshot
+        # Sixteen bindings exceed the limit. Filtering repeats would leave
+        # at most eight per query and inadvertently hide the error.
+        keys = list("abcdefgh") * 9 + list("ijklmnop")
+        with pytest.raises(apsw.TooBigError):
+            snapshot(keys, chunk_size=16)
+        assert db._connection.getautocommit()
+
+
 def test_snapshot_releases_reader_before_custom_decode():
     class FailingDecoder(NanaSQLite):
         def _deserialize(self, value):
@@ -313,7 +394,7 @@ def test_snapshot_rejects_unfinished_cursor_even_in_autocommit(tmp_path):
 def test_snapshot_rejects_incompatible_modes(tmp_path, options):
     with NanaSQLite(str(tmp_path / "incompatible.db"), **options) as db:
         db["key"] = 1
-        for keys in ([], ["key"]):
+        for keys in ([], ["key"], ["key"] * 128):
             for snapshot in snapshot_methods(db):
                 with pytest.raises(NanaSQLiteValidationError):
                     snapshot(keys)
@@ -326,6 +407,23 @@ def test_snapshot_rejects_validator_hook():
         for snapshot in snapshot_methods(db):
             with pytest.raises(NanaSQLiteValidationError):
                 snapshot(["key"])
+
+
+@pytest.mark.asyncio
+async def test_async_snapshot_skips_repeated_keys_across_chunks():
+    async with AsyncNanaSQLite(":memory:") as db:
+        await db.aset("present", None)
+        keys = ["present", "z", "a", "present"] * 32
+        with before_select(db._db, 1, lambda: None) as sizes:
+            assert await db.abatch_get_snapshot(keys, chunk_size=1) == {"present": None}
+            assert sizes == [1, 1, 1]
+            sizes.clear()
+            flags = await db.abatch_contains_snapshot(keys, chunk_size=1)
+            assert sizes == [1, 1, 1]
+        assert flags == {"present": True, "z": False, "a": False}
+        with pytest.raises(KeyError) as exc:
+            await db.abatch_get_snapshot(keys, chunk_size=1, require_all=True)
+        assert exc.value.args == ("z",)
 
 
 @pytest.mark.asyncio
