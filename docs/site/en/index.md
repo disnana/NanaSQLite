@@ -13,7 +13,7 @@ hero:
       text: Get Started
       link: /en/guide
     - theme: alt
-      text: 1.8.0rc1 changes
+      text: 1.8.0rc2 changes
       link: /en/changelog
     - theme: alt
       text: GitHub

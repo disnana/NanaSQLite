@@ -158,15 +158,11 @@ db = NanaSQLite(
 
 ## キャッシュ永続化 TTL
 
-`cache_persistence_ttl=True` を指定すると、TTL が切れた際にコールバックを発火してデータベースへの書き戻しを行います。
+既定の `ttl_scope="cache"` 相当ではキャッシュの失効後も保存行が残ります。`cache_strategy="ttl"` で `ttl_scope="database"` または従来の `cache_persistence_ttl=True` を指定すると、期限切れの検出時に保存行の**削除**も試みます。厳密な期限の保証はありません。詳しくは[RC2 の使い分けと移行](./rc2)を参照してください。
 
 ```python
-db = NanaSQLite(
-    "app.db",
-    cache_strategy="ttl",
-    cache_ttl=60.0,
-    cache_persistence_ttl=True,  # TTL 失効時にDB同期
-)
+with NanaSQLite("app.db", cache_strategy="ttl", cache_ttl=60, ttl_scope="cache") as db:
+    print(db.get_cache_stats())
 ```
 
 ## キャッシュ管理メソッド
@@ -205,7 +201,7 @@ results = db.batch_get(["k1", "k2", "k3"])
 db.batch_delete(["k1", "k2"])
 ```
 
-1.8.0rc1 の[スナップショット読み取り](./snapshot_reads.md)は、キャッシュ済みの値と欠損情報をどちらも変更しません。外部からの書き込みをキャッシュにも反映したい場合は `get_fresh()` または `refresh()` を使います。
+1.8.0rc2 の[スナップショット読み取り](./snapshot_reads.md)は、キャッシュ済みの値と欠損情報をどちらも変更しません。外部からの書き込みをキャッシュにも反映したい場合は `get_fresh()` または `refresh()` を使います。
 
 ## 非同期でのキャッシュ利用
 

@@ -82,7 +82,7 @@ NanaSQLiteはデフォルトで以下のSQLite最適化を適用します：
 pip install nanasqlite
 ```
 
-上記は安定版の手順です。[リリース候補 1.8.0rc1 の新機能とオプション](../../CHANGELOG.md#日本語)を試すには、新しい仮想環境で `python -m pip install "nanasqlite==1.8.0rc1"` を実行してください。
+上記は安定版の手順です。[リリース候補 1.8.0rc2 の新機能とオプション](../../CHANGELOG.md#日本語)を試すには、新しい仮想環境で `python -m pip install "nanasqlite==1.8.0rc2"` を実行してください。
 
 **必要条件:**
 - Python 3.9以上
@@ -150,8 +150,9 @@ for key in db.keys():
 - **[バリデーション](guide/validation.md)**: validkit-py のスキーマ検証、coerce、自動継承の使い方。
 - **[非同期サポート](guide/async.md)**: `AsyncNanaSQLite` の使用方法。
 - **[トランザクション](guide/transactions.md)**: データの整合性と一括書き込みの最適化。
-- **[スナップショット読み取り](../site/snapshot_reads.md)** — 複数キーを同じ時点の値で取得する方法と、通常の一括取得との使い分け（1.8.0rc1）。
-- **[JSON バックエンドの選択](../site/json_compatibility.md)** — `auto`・`json`・`orjson` の選び方、既存の値との互換性、性能の再測定（1.8.0rc1）。
+- **[RC2 の使い分けと移行](../site/rc2.md)**
+- **[スナップショット読み取り](../site/snapshot_reads.md)** — 複数キーを同じ時点の値で取得する方法と、通常の一括取得との使い分け（1.8.0rc2）。
+- **[JSON バックエンドの選択](../site/json_compatibility.md)** — `auto`・`json`・`orjson` の選び方、既存の値との互換性、性能の再測定（1.8.0rc2）。
 - **[エラーハンドリング](guide/error_handling.md)**: 例外処理とトラブルシューティング。
 - **[パフォーマンス](guide/performance.md)**: NanaSQLiteの速度チューニング。
 - **[ベストプラクティス](guide/best_practices.md)**: 本番環境での推奨パターン。

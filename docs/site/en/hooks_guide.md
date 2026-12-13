@@ -1,5 +1,7 @@
 # Ultimate Hooks (General-purpose Hooks & Constraints)
 
+`items()` and `values()` apply `after_read`. Indexed partial imports can reuse one batch check. [Choosing an operation and upgrading to RC2](./rc2)
+
 Introduced in `NanaSQLite` v1.5.0, **Ultimate Hooks** is a general-purpose architecture for intercepting database operations (write, read, delete) to apply custom logic or constraints.
 
 The legacy `validator` argument also utilizes this hook mechanism internally.

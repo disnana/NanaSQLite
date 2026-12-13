@@ -82,7 +82,7 @@ NanaSQLite applies these SQLite optimizations by default:
 pip install nanasqlite
 ```
 
-The command above installs the stable release. To try the [new features and options in the 1.8.0rc1 release candidate](../../CHANGELOG.md#english), run `python -m pip install "nanasqlite==1.8.0rc1"` in a fresh virtual environment.
+The command above installs the stable release. To try the [new features and options in the 1.8.0rc2 release candidate](../../CHANGELOG.md#english), run `python -m pip install "nanasqlite==1.8.0rc2"` in a fresh virtual environment.
 
 **Requirements:**
 - Python 3.9+
@@ -150,8 +150,9 @@ For more detailed information, please refer to the following guides:
 - **[Validation](guide/validation.md)**: Using validkit-py schemas, coercion, and per-table validators.
 - **[Async Support](guide/async.md)**: How to use `AsyncNanaSQLite` for non-blocking operations.
 - **[Transactions](guide/transactions.md)**: Ensuring data integrity and optimizing bulk writes.
-- **[Snapshot reads](../site/en/snapshot_reads.md)** — Read related keys at one point in time and choose between cached and snapshot reads (1.8.0rc1).
-- **[Choosing a JSON backend](../site/en/json_compatibility.md)** — Choose `auto`, `json` or `orjson` and check compatibility with existing data (1.8.0rc1).
+- **[Choosing an operation and upgrading to RC2](../site/en/rc2.md)**
+- **[Snapshot reads](../site/en/snapshot_reads.md)** — Read related keys at one point in time and choose between cached and snapshot reads (1.8.0rc2).
+- **[Choosing a JSON backend](../site/en/json_compatibility.md)** — Choose `auto`, `json` or `orjson` and check compatibility with existing data (1.8.0rc2).
 - **[Error Handling](guide/error_handling.md)**: Handling exceptions and troubleshooting.
 - **[Performance](guide/performance.md)**: Tuning NanaSQLite for maximum speed.
 - **[Best Practices](guide/best_practices.md)**: Recommended patterns for production use.

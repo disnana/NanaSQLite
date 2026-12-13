@@ -16,10 +16,15 @@
 
 ### What changed since 1.7.1
 
-**1.8.0rc1 is a release candidate dated 2026-12-13.** Existing calls keep their defaults.
+**1.8.0rc2 is a release candidate dated 2026-12-13.** Review the [RC2 upgrade guide](docs/site/en/rc2.md) before changing versions.
 
 | Task | API or fix | Options and behavior |
 | --- | --- | --- |
+| [Deduplicate jobs](docs/site/en/rc2.md) | `put_if_absent()` | Atomic insert, preserves an existing `None`. |
+| Count or export keys | `count_present()` / `iter_keys()` | Distinct matching inputs in one snapshot, or a paged scan using `after_key`. |
+| Retrieve matching JSON documents | `find_items_by()` | Returns key/value pairs in one SELECT. Both search methods accept `after_key`. |
+| Monitor cache occupancy | `get_cache_stats()` / `ttl_scope` | Inspect positive and negative entries. Choose cache-only expiry or best-effort row deletion. |
+| Protect pending writes | V2 batches and async transactions | Prepare the whole batch first. The owner task controls the transaction across child tables. |
 | [Read related values together](docs/site/en/snapshot_reads.md) | `batch_get_snapshot()` / `abatch_get_snapshot()` | `require_all=False` skips missing keys. `True` raises `KeyError` for the first one. |
 | [Check presence only](docs/site/en/snapshot_reads.md) | `batch_contains_snapshot()` / `abatch_contains_snapshot()` | One boolean per distinct key. Both snapshot APIs accept `chunk_size=900` (1–900). |
 | [Choose a JSON backend](docs/site/en/json_compatibility.md) | `json_backend` on both constructors | `"auto"` (default), `"json"` or `"orjson"`. Check `db.json_backend` for the backend in use. |
@@ -45,10 +50,10 @@ Choose one command in a fresh virtual environment. Pin the release candidate to 
 | Version | PyPI installation |
 | --- | --- |
 | Stable | `python -m pip install nanasqlite` |
-| Release candidate | `python -m pip install "nanasqlite==1.8.0rc1"` |
-| Release candidate with the speed extra | `python -m pip install "nanasqlite[speed]==1.8.0rc1"` |
+| Release candidate | `python -m pip install "nanasqlite==1.8.0rc2"` |
+| Release candidate with the speed extra | `python -m pip install "nanasqlite[speed]==1.8.0rc2"` |
 
-For other extras, add `==1.8.0rc1` after the closing bracket to select the candidate.
+For other extras, add `==1.8.0rc2` after the closing bracket to select the candidate.
 
 ```bash
 # Optional dependencies (orjson, lru-dict, nanalib)
@@ -320,10 +325,15 @@ db.sql_insert("users", {"name": "Alice", "age": 25})
 
 ### 1.7.1 からの変更点
 
-**1.8.0rc1 は 2026-12-13 のリリース候補です。** 既存の呼び出しの既定動作は変わりません。
+**1.8.0rc2 は 2026-12-13 のリリース候補です。** 更新前に [RC2 の使い分けと移行](docs/site/rc2.md)をご確認ください。
 
 | 目的 | API・修正 | オプションと動作 |
 | --- | --- | --- |
+| [ジョブの二重登録を防ぐ](docs/site/rc2.md) | `put_if_absent()` | SQLite で原子的に挿入。既存の `None` も維持。 |
+| キーを数える・出力する | `count_present()` / `iter_keys()` | 同一時点の存在件数を取得。または `after_key` で走査を再開。 |
+| 一致する JSON 文書を読む | `find_items_by()` | キーと値を 1 回の SELECT で取得。`find_by` も `after_key` に対応。 |
+| キャッシュの内訳を確認する | `get_cache_stats()` / `ttl_scope` | 実値と欠損の占有数を取得。失効対象を選択。 |
+| 未確定の書き込みを守る | V2 一括処理・非同期取引 | 全件変換後に受け付け。子テーブルを含めて取引の開始タスクを確認。 |
 | [関連する値を同じ時点で読む](docs/site/snapshot_reads.md) | `batch_get_snapshot()` / `abatch_get_snapshot()` | 既定の `require_all=False` は欠損を省略。`True` で最初の欠損に `KeyError`。 |
 | [存在だけを調べる](docs/site/snapshot_reads.md) | `batch_contains_snapshot()` / `abatch_contains_snapshot()` | 重複をまとめてキーごとに真偽値を返す。両 API とも `chunk_size=900`（1〜900）。 |
 | [JSON の処理系を選ぶ](docs/site/json_compatibility.md) | 同期・非同期共通の `json_backend` | `"auto"`（既定）、`"json"`、`"orjson"`。`db.json_backend` で選択結果を確認。 |
@@ -349,10 +359,10 @@ db.sql_insert("users", {"name": "Alice", "age": 25})
 | バージョン | PyPI からのインストール |
 | --- | --- |
 | 安定版 | `python -m pip install nanasqlite` |
-| リリース候補 | `python -m pip install "nanasqlite==1.8.0rc1"` |
-| 高速化用の依存関係を含むリリース候補 | `python -m pip install "nanasqlite[speed]==1.8.0rc1"` |
+| リリース候補 | `python -m pip install "nanasqlite==1.8.0rc2"` |
+| 高速化用の依存関係を含むリリース候補 | `python -m pip install "nanasqlite[speed]==1.8.0rc2"` |
 
-ほかのオプションでも、リリース候補を選ぶには閉じ括弧 `]` の直後に `==1.8.0rc1` を付けます。
+ほかのオプションでも、リリース候補を選ぶには閉じ括弧 `]` の直後に `==1.8.0rc2` を付けます。
 
 ```bash
 # 高速化オプション（orjson、lru-dict、nanalib）

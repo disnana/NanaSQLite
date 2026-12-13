@@ -14,17 +14,21 @@ class AsyncNanaSQLite(db_path: str, table: str = 'data', bulk_load: bool = False
 
 AsyncNanaSQLiteインターフェースを初期化します。
 
-`json_backend` はキーワード専用です。下記のうち署名にない項目（`lock_timeout` など）は `**kwargs` にキーワード引数として渡します。
+`json_backend` はキーワード専用です。`ttl_scope` や `cache_strategy` などのキャッシュ設定は `**kwargs` で受け取ります。
 
 **パラメータ:**
 
 - `db_path` (str): SQLiteデータベースファイルのパス。
 - `table` (str, 任意): ストレージに使用するテーブル名。デフォルトは `"data"`。
-- `json_backend`（キーワード専用、1.8.0rc1）— 既定の `"auto"` は `orjson` をインポートできればそれを使い、なければ標準の `json` を使います。`"json"` と `"orjson"` を明示できます。
+- `json_backend`（キーワード専用、1.8.0rc2）— 既定の `"auto"` は `orjson` をインポートできればそれを使い、なければ標準の `json` を使います。`"json"` と `"orjson"` を明示できます。
+- `cache_strategy` は `"unbounded"`（既定）、`"lru"`、`"ttl"` から選びます。`cache_size` はキャッシュの件数、`cache_ttl` は TTL の秒数です。
+- `ttl_scope` は `cache_strategy="ttl", cache_ttl=60` などで使います。`"cache"` はキャッシュだけを失効させます。`"database"` は期限切れを検出した時に保存行が変わっていないかを確認し、削除を試みます。欠損の記録、容量による追い出し、キャッシュのクリアでは保存行を削除しません。
+- `ttl_scope=None`（既定）は従来の `cache_persistence_ttl` に従います。`False`（既定）は `"cache"`、`True` は `"database"` と同じです。両指定の矛盾、未知の値、TTL 以外での明示指定は `NanaSQLiteValidationError` になります。
+- 期限はメモリ上にのみ存在します。再起動や別接続の更新によって削除を見送る場合があります。SQLite に変更が記録されない同一内容の再保存は検出できないことがあります。期限を厳守するには SQL 表に期限を保存し、取得・削除の両方で照合してください。
 - `max_workers` (int, 任意): スレッドプールの最大スレッド数。デフォルトは `5`。
-  - 読み取り負荷が高い並行処理の場合、この値を増やします。
+- `max_pending_operations` に正の整数を指定すると、親子が共有する受付済みの実行待ち・実行中の件数を制限します。`admission_timeout` はその受付と取引開始前の待機期限（秒）です。指定には `max_pending_operations` が必要です。処理自体の制限時間は設定しません。
 - `read_pool_size` (int, 任意): 専用の読み取り専用接続プールのサイズ。デフォルトは `0`（無効）。
-  - スナップショット読み取りではプールを使わず、1 つのワーカーで主接続を使います。
+  - `aget` とスナップショット読み取りは主接続を使います。明示トランザクション中は `fetch_one` / `fetch_all` / `query` 系も主接続を使い、同じ取引の未確定値を読み取れます。
 - `lock_timeout` (float | None, 任意): 内部ロック取得の最大待機秒数。指定時間内にロックを取得できない場合は `NanaSQLiteLockError` を送出します。`None`（デフォルト）は無制限待機。サブテーブルは親の設定を継承します。
 - `strict_sql_validation` など: `NanaSQLite` と同じセキュリティパラメータ。
 - `validator` (dict | Schema | None, 任意): validkit-py のバリデーションスキーマ。`NanaSQLite` の `validator` と同じ動作をします。書き込み時にスキーマ検証を行い、違反時は `NanaSQLiteValidationError` を送出します。使用には `pip install nanasqlite[validation]` が必要です。(v1.3.4b2以降)
@@ -40,7 +44,7 @@ AsyncNanaSQLiteインターフェースを初期化します。
 db.json_backend
 ```
 
-**読み取り専用（1.8.0rc1）**。選択された `"json"` または `"orjson"` を返します。`table()` で作った子テーブルも親の選択を継承します。`HAS_ORJSON` はインポート可否だけを示します。作成時に指定した `"orjson"` を利用できない場合は `ImportError`、無効な指定なら `NanaSQLiteValidationError` が発生します。標準の `json` の使用例とセキュリティ勧告は [JSON バックエンドの選択](/json_compatibility.md)を参照してください。
+**読み取り専用（1.8.0rc2）**。選択された `"json"` または `"orjson"` を返します。`table()` で作った子テーブルも親の選択を継承します。`HAS_ORJSON` はインポート可否だけを示します。作成時に指定した `"orjson"` を利用できない場合は `ImportError`、無効な指定なら `NanaSQLiteValidationError` が発生します。標準の `json` の使用例とセキュリティ勧告は [JSON バックエンドの選択](/json_compatibility.md)を参照してください。
 
 ---
 
@@ -60,7 +64,7 @@ async def close() -> None
 ### `table`
 
 ```python
-async def table(table_name: str, validator: Any | None | EllipsisType = Ellipsis, coerce: bool | EllipsisType = Ellipsis, hooks: list[NanaHook] | None | EllipsisType = Ellipsis, warn_duplicate_table_instance: bool | EllipsisType = Ellipsis) -> AsyncNanaSQLite
+async def table(table_name: str, validator: Any | None | EllipsisType = Ellipsis, coerce: bool | EllipsisType = Ellipsis, hooks: list[NanaHook] | None | EllipsisType = Ellipsis, warn_duplicate_table_instance: bool | EllipsisType = Ellipsis, *, ttl_scope: Literal['cache', 'database'] | None = None) -> AsyncNanaSQLite
 ```
 
 サブテーブル用の新しい `AsyncNanaSQLite` インスタンスを非同期に作成します。
@@ -68,6 +72,7 @@ async def table(table_name: str, validator: Any | None | EllipsisType = Ellipsis
 
 **パラメータ:**
 - `table_name` (str): サブテーブルの名前。
+- `ttl_scope` はキーワード専用で、省略時は親の設定を継承します。TTL を使う親で `await db.table("events", ttl_scope="cache")` とすると子の保存行を保持します。`"database"` では期限切れ時に保存行の削除も試みます。TTL 以外での指定は `NanaSQLiteValidationError` になります。
 - `validator` (dict | Schema | None, 任意): このサブテーブル用の validkit-py スキーマ。省略時は親インスタンスのスキーマを自動継承。`None` を明示すると無効化。(v1.3.4b2以降)
 - `coerce` (bool, 任意): `True` の場合、このサブテーブルで自動変換を有効にします。省略時は親インスタンスの設定を引き継ぎます。(v1.3.4b2以降)
 - `warn_duplicate_table_instance` (bool | None, 任意): 同じDB・同じテーブルを指す生存中の `table()` インスタンスがある場合に警告します。意図的な場合は `False` を渡します。(v1.5.8以降)
@@ -137,19 +142,7 @@ async def keys() -> list[str]
 async def values() -> list[Any]
 ```
 
-非同期で全値を取得
-
-#### 戻り値
-
-**Type:** `list[Any]`
-
-全値のリスト
-
-::: tip 使用例
-```python
-    values = await db.avalues()
-```
-:::
+全件の値をリストで返します。各値に `after_read` を適用します。変換前の値は `await db.to_dict()` または `await db.copy()` で取得できます。 `values` でも呼べます。
 
 
 ---
@@ -160,19 +153,7 @@ async def values() -> list[Any]
 async def items() -> list[tuple[str, Any]]
 ```
 
-非同期で全アイテムを取得
-
-#### 戻り値
-
-**Type:** `list[tuple[str, Any]]`
-
-全アイテムのリスト（キーと値のタプル）
-
-::: tip 使用例
-```python
-    items = await db.aitems()
-```
-:::
+全件のキーと値の組をリストで返します。各値に `after_read` を適用します。変換前の値は `await db.to_dict()` または `await db.copy()` で取得できます。 `items` でも呼べます。
 
 
 ---
@@ -235,6 +216,42 @@ aclear_cache のエイリアス
 ---
 
 ## データ管理
+
+### `aiter_keys`
+
+```python
+async def aiter_keys(batch_size: int = 1000, *, after_key: str | None = None) -> AsyncIterator[str]
+```
+
+保存済みのキーを昇順で返します。`batch_size` は正の整数です。再開するには最後に処理したキーを `after_key` に渡します。そのキーは含みません。値の取得・復号、読み取りフック、キャッシュ登録を省きます。
+
+V2 では開始時に書き戻し、未解決の失敗が残ると `NanaSQLiteDatabaseError` になります。ページ間で更新が見えるため、時点を固定した出力には検証済みのバックアップを使います。 `aiter_keys` も同じ非同期イテレーターを返します。`await` を付けずに `async for` で使います。
+
+```python
+async for key in db.iter_keys(batch_size=250, after_key="job:01"):
+    print(key)
+```
+
+
+---
+
+### `iter_keys`
+
+```python
+async def iter_keys(batch_size: int = 1000, *, after_key: str | None = None) -> AsyncIterator[str]
+```
+
+保存済みのキーを昇順で返します。`batch_size` は正の整数です。再開するには最後に処理したキーを `after_key` に渡します。そのキーは含みません。値の取得・復号、読み取りフック、キャッシュ登録を省きます。
+
+V2 では開始時に書き戻し、未解決の失敗が残ると `NanaSQLiteDatabaseError` になります。ページ間で更新が見えるため、時点を固定した出力には検証済みのバックアップを使います。 `aiter_keys` も同じ非同期イテレーターを返します。`await` を付けずに `async for` で使います。
+
+```python
+async for key in db.iter_keys(batch_size=250, after_key="job:01"):
+    print(key)
+```
+
+
+---
 
 ### `aflush`
 
@@ -488,29 +505,49 @@ async def is_cached(key: str) -> bool
 
 ---
 
+### `aget_cache_stats`
+
+```python
+async def aget_cache_stats() -> dict[str, Any]
+```
+
+このインスタンスで現在有効なキャッシュの件数を返します。キーや値、累積ヒット率は含みません。SQLite の保存行を読み込まず、キャッシュ内容や LRU 順も変えません。TTL と LRU では件数に比例した走査が発生する場合があります。 初回呼び出しでは通常の初期化が行われます。
+
+- `strategy` は `"unbounded"`、`"lru"`、`"ttl"` のいずれかで、`capacity` は設定した件数上限です。上限未指定は `None` です。
+- `entries` は、`None` を含む保存値の件数 `positive_entries` と、欠損を記憶した件数 `negative_entries` の合計です。期限切れは除きます。`"unbounded"` に `cache_size` を設定した場合、欠損の記録には別の上限があります。
+- `ttl_seconds` は秒数、`ttl_scope` は `"cache"` または `"database"` です。TTL 以外では両方 `None` です。
+
+非同期版は `aget_cache_stats` でも呼び出せます。
+
+
+---
+
+### `get_cache_stats`
+
+```python
+async def get_cache_stats() -> dict[str, Any]
+```
+
+このインスタンスで現在有効なキャッシュの件数を返します。キーや値、累積ヒット率は含みません。SQLite の保存行を読み込まず、キャッシュ内容や LRU 順も変えません。TTL と LRU では件数に比例した走査が発生する場合があります。 初回呼び出しでは通常の初期化が行われます。
+
+- `strategy` は `"unbounded"`、`"lru"`、`"ttl"` のいずれかで、`capacity` は設定した件数上限です。上限未指定は `None` です。
+- `entries` は、`None` を含む保存値の件数 `positive_entries` と、欠損を記憶した件数 `negative_entries` の合計です。期限切れは除きます。`"unbounded"` に `cache_size` を設定した場合、欠損の記録には別の上限があります。
+- `ttl_seconds` は秒数、`ttl_scope` は `"cache"` または `"database"` です。TTL 以外では両方 `None` です。
+
+非同期版は `aget_cache_stats` でも呼び出せます。
+
+
+---
+
 ### `batch_update`
 
 ```python
 async def batch_update(mapping: dict[str, Any]) -> None
 ```
 
-非同期で一括書き込み（高速）
+全件の検証と変換に成功してから、V1 では専用の 1 トランザクションで保存します。明示トランザクションの外で呼びます。V2 と `memory_first` では一括で書き戻しを受け付けますが、ディスクへの保存は複数回のコミットに分かれたり、失敗したりすることがあります。`await db.flush(wait=True, check_errors=True)` で結果を確認します。
 
-#### 引数名
-
-| 引数名 | 型 | 説明 |
-|---|---|---|
-| `mapping` | `dict[str, Any]` | 書き込むキーと値のdict |
-
-::: tip 使用例
-```python
-    await db.batch_update({
-        "key1": "value1",
-        "key2": "value2",
-        "key3": {"nested": "data"}
-    })
-```
-:::
+非同期版は `abatch_update` でも呼び出せます。
 
 
 ---
@@ -521,22 +558,11 @@ async def batch_update(mapping: dict[str, Any]) -> None
 async def batch_update_partial(mapping: dict[str, Any]) -> dict[str, str]
 ```
 
-非同期で一括書き込み（部分成功モード）
+検証やシリアライズに失敗したキーを除外し、受け付けた分を一括処理します。拒否したキーと理由の辞書を返します。V2 の書き戻し結果は別途 `flush` で確認します。
 
-バリデーションまたはシリアライズに失敗したキーだけを拒否し、
-正常なキーは一括で保存する。返り値は拒否されたキーと理由の辞書。
+V1 では明示トランザクションの外で使います。TTL なしで組み込みの `UniqueHook("email", use_index=True)` だけを使う場合、新規の文字列キーに文字列の `email` を含む辞書を複数登録すると、既存値を一度集計して重複検査に再利用できます。先に受け付けた値が優先されます。既存キーの更新や型が混在する場合は通常の検査を使います。別接続も含めて一意性を保証するには SQL の `UNIQUE` 制約を使います。
 
-#### 引数名
-
-| 引数名 | 型 | 説明 |
-|---|---|---|
-| `mapping` | `dict[str, Any]` | 書き込むキーと値のdict |
-
-#### 戻り値
-
-**Type:** `dict[str, str]`
-
-拒否されたキー -> エラーメッセージ のdict
+非同期版は `abatch_update_partial` でも呼び出せます。
 
 
 ---
@@ -653,13 +679,15 @@ async def abatch_get(keys: list[str]) -> dict[str, Any]
 async def abatch_get_snapshot(keys: list[str], *, require_all: bool = False, chunk_size: int = 900) -> dict[str, Any]
 ```
 
-**1.8.0rc1（リリース候補）**。SQL が複数に分かれても、最初の読み取り時点の値を返します。アプリケーションのキャッシュは参照も更新もしません。結果の辞書には存在するキーだけが 1 回ずつ入ります。キーの順序は保証されません。保存した JSON の `null` は `None` になります。`require_all=True` を指定すると、入力順で最初の欠損キーに対して `KeyError` が発生します。`chunk_size`（1〜900 の整数）でクエリごとのキー数を制限できます。
+**1.8.0rc2（リリース候補）**。SQL が複数に分かれても、最初の読み取り時点の値を返します。アプリケーションのキャッシュは参照も更新もしません。結果の辞書には存在するキーだけが 1 回ずつ入ります。キーの順序は保証されません。保存した JSON の `null` は `None` になります。`require_all=True` を指定すると、入力順で最初の欠損キーに対して `KeyError` が発生します。`chunk_size`（1〜900 の整数）でクエリごとのキー数を制限できます。
 
 ```python
 quote = await db.abatch_get_snapshot(["price", "currency"], require_all=True)
 ```
 
 v1 の即時保存を使い、同じ接続でのトランザクションとカーソルの読み取りを終了してから呼び出してください。対応する設定、例外、使用例は[スナップショット読み取り](/snapshot_reads.md)を参照してください。
+
+照合順序が `NOCASE` の場合も、結果のキーには入力した表記を使います。`"Alice"` と `"alice"` が同じ保存行に一致しても、結果は 2 件です。
 
 
 ---
@@ -670,13 +698,137 @@ v1 の即時保存を使い、同じ接続でのトランザクションとカ�
 async def abatch_contains_snapshot(keys: list[str], *, chunk_size: int = 900) -> dict[str, bool]
 ```
 
-**1.8.0rc1（リリース候補）**。値のデコードとキャッシュ操作を省き、同じ読み取り時点でのキーの有無を返します。重複は 1 件にまとまり、キーの順序は保証されません。保存した `None` は `True`、欠損は `False` です。`chunk_size`（1〜900 の整数）でクエリごとのキー数を制限できます。
+**1.8.0rc2（リリース候補）**。値のデコードとキャッシュ操作を省き、同じ読み取り時点でのキーの有無を返します。重複は 1 件にまとまり、キーの順序は保証されません。保存した `None` は `True`、欠損は `False` です。`chunk_size`（1〜900 の整数）でクエリごとのキー数を制限できます。
 
 ```python
 flags = await db.abatch_contains_snapshot(["tax", "discount"])
 ```
 
 v1 の即時保存を使い、同じ接続でのトランザクションとカーソルの読み取りを終了してから呼び出してください。対応する設定、例外、使用例は[スナップショット読み取り](/snapshot_reads.md)を参照してください。
+
+照合順序が `NOCASE` の場合も、結果のキーには入力した表記を使います。`"Alice"` と `"alice"` が同じ保存行に一致しても、結果は 2 件です。
+
+
+---
+
+### `acount_present`
+
+```python
+async def acount_present(keys: list[str], *, chunk_size: int = 900) -> int
+```
+
+同じ読み取り時点で、保存済みのキーに一致する異なる入力文字列の数を返します。空なら 0、重複は 1 回、保存済み `None` も 1 件です。`NOCASE` で `"Alice"` と `"alice"` が同じ行に一致すると 2 件です。`chunk_size` は 1〜900 の整数で、接続の変数上限に合わせて縮小します。値のデコード、結果辞書の作成、キャッシュ更新を省きます。暗号化 DB でも使えます。
+
+即時保存の V1 で、無制限キャッシュまたは LRU を使います。TTL、フック、`validator`、V2、`memory_first` では `NanaSQLiteValidationError`、同じ接続に進行中の取引や読み取り中のカーソルがある場合は `NanaSQLiteTransactionError` になります。
+
+```python
+present = await db.count_present(["job:01", "job:01", "job:02"])
+```
+
+非同期版は `acount_present` でも呼び出せます。
+
+
+---
+
+### `count_present`
+
+```python
+async def count_present(keys: list[str], *, chunk_size: int = 900) -> int
+```
+
+同じ読み取り時点で、保存済みのキーに一致する異なる入力文字列の数を返します。空なら 0、重複は 1 回、保存済み `None` も 1 件です。`NOCASE` で `"Alice"` と `"alice"` が同じ行に一致すると 2 件です。`chunk_size` は 1〜900 の整数で、接続の変数上限に合わせて縮小します。値のデコード、結果辞書の作成、キャッシュ更新を省きます。暗号化 DB でも使えます。
+
+即時保存の V1 で、無制限キャッシュまたは LRU を使います。TTL、フック、`validator`、V2、`memory_first` では `NanaSQLiteValidationError`、同じ接続に進行中の取引や読み取り中のカーソルがある場合は `NanaSQLiteTransactionError` になります。
+
+```python
+present = await db.count_present(["job:01", "job:01", "job:02"])
+```
+
+非同期版は `acount_present` でも呼び出せます。
+
+
+---
+
+### `aput_if_absent`
+
+```python
+async def aput_if_absent(key: str, value: Any) -> bool
+```
+
+キーがなければ SQLite で原子的に挿入して `True` を返します。既存キーには `False` を返し、保存済みの `None` も保持します。候補値は衝突時も事前にシリアライズします。キー以外の制約違反はエラーです。暗号化 DB でも使えます。
+
+即時保存の V1 で、無制限キャッシュまたは LRU を使います。TTL、フック、`validator`、V2、`memory_first` では `NanaSQLiteValidationError`、同じ接続に進行中の取引や読み取り中のカーソルがある場合は `NanaSQLiteTransactionError` になります。 投入後にキャンセルしても書き込みが完了する場合があるため、再送前に結果を確認してください。
+
+```python
+created = await db.put_if_absent("job:01", {"state": "ready"})
+```
+
+非同期版は `aput_if_absent` でも呼び出せます。
+
+
+---
+
+### `put_if_absent`
+
+```python
+async def put_if_absent(key: str, value: Any) -> bool
+```
+
+キーがなければ SQLite で原子的に挿入して `True` を返します。既存キーには `False` を返し、保存済みの `None` も保持します。候補値は衝突時も事前にシリアライズします。キー以外の制約違反はエラーです。暗号化 DB でも使えます。
+
+即時保存の V1 で、無制限キャッシュまたは LRU を使います。TTL、フック、`validator`、V2、`memory_first` では `NanaSQLiteValidationError`、同じ接続に進行中の取引や読み取り中のカーソルがある場合は `NanaSQLiteTransactionError` になります。 投入後にキャンセルしても書き込みが完了する場合があるため、再送前に結果を確認してください。
+
+```python
+created = await db.put_if_absent("job:01", {"state": "ready"})
+```
+
+非同期版は `aput_if_absent` でも呼び出せます。
+
+
+---
+
+### `afind_items_by`
+
+```python
+async def afind_items_by(path: str, value: str | int | float | None, *, limit: int = 100, after_key: str | None = None) -> list[tuple[str, Any]]
+```
+
+平文 JSON の条件判定と文書取得を 1 回の SELECT で行い、キーと値の組をキー昇順で返します。キーだけなら `find_by` を使います。暗号化 DB では `NanaSQLiteDatabaseError` になります。
+
+`None` は JSON の `null` とパス欠落の両方に一致し、真偽値と数値の 0/1 は区別します。`limit` は 0 以上の整数で、0 なら空リストです。`after_key` 自体は含みません。ページ間の更新は結果に影響します。
+
+即時保存の V1 で、無制限キャッシュまたは LRU を使います。TTL、フック、`validator`、V2、`memory_first` では `NanaSQLiteValidationError`、同じ接続に進行中の取引や読み取り中のカーソルがある場合は `NanaSQLiteTransactionError` になります。
+
+```python
+page = await db.find_items_by("$.state", "ready", limit=25)
+if page:
+    more = await db.find_items_by("$.state", "ready", limit=25, after_key=page[-1][0])
+```
+
+非同期版は `afind_items_by` でも呼び出せます。
+
+
+---
+
+### `find_items_by`
+
+```python
+async def find_items_by(path: str, value: str | int | float | None, *, limit: int = 100, after_key: str | None = None) -> list[tuple[str, Any]]
+```
+
+平文 JSON の条件判定と文書取得を 1 回の SELECT で行い、キーと値の組をキー昇順で返します。キーだけなら `find_by` を使います。暗号化 DB では `NanaSQLiteDatabaseError` になります。
+
+`None` は JSON の `null` とパス欠落の両方に一致し、真偽値と数値の 0/1 は区別します。`limit` は 0 以上の整数で、0 なら空リストです。`after_key` 自体は含みません。ページ間の更新は結果に影響します。
+
+即時保存の V1 で、無制限キャッシュまたは LRU を使います。TTL、フック、`validator`、V2、`memory_first` では `NanaSQLiteValidationError`、同じ接続に進行中の取引や読み取り中のカーソルがある場合は `NanaSQLiteTransactionError` になります。
+
+```python
+page = await db.find_items_by("$.state", "ready", limit=25)
+if page:
+    more = await db.find_items_by("$.state", "ready", limit=25, after_key=page[-1][0])
+```
+
+非同期版は `afind_items_by` でも呼び出せます。
 
 
 ---
@@ -690,6 +842,7 @@ async def begin_transaction() -> None
 ```
 
 非同期でトランザクションを開始
+開始したタスクだけが、この接続の親子テーブルを利用できます。
 
 ::: tip 使用例
 ```python
@@ -713,6 +866,7 @@ async def commit() -> None
 ```
 
 非同期でトランザクションをコミット
+キャンセル時もコミット済みの場合があります。再試行前に結果を確認してください。
 
 ::: tip 使用例
 ```python
@@ -730,6 +884,7 @@ async def rollback() -> None
 ```
 
 非同期でトランザクションをロールバック
+手動で開始したタスクが終了した場合は、開始元で別タスクから取り消せます。
 
 ::: tip 使用例
 ```python
@@ -771,6 +926,8 @@ def transaction()
 ```
 
 非同期トランザクションのコンテキストマネージャ
+親子の読み書きは同じタスクで直接 await してください。別タスクには
+NanaSQLiteTransactionError を返します。取消処理は受付期限に制限されません。
 
 ::: tip 使用例
 ```python
@@ -785,32 +942,6 @@ def transaction()
 ---
 
 ## SQLラッパー (CRUD)
-
-### `upsert`
-
-```python
-async def upsert(table_name: str | None = None, data: dict[str, Any] | Any | None = None, *, conflict_columns: list[str] | None = None) -> None
-```
-
-非同期でUPSERT（存在すれば更新、なければ挿入）を実行します。
-
-#### 引数名
-
-| 引数名 | 型 | 説明 |
-|---|---|---|
-| `table_name` | `str \| None` | テーブル名（またはv2互換モード時のキー） |
-| `data` | `dict[str, Any] \| Any \| None` | 挿入・更新するデータ（またはv2互換モード時の値） |
-| `conflict_columns` | `list[str] \| None` | 重複判定に使用するカラム名のリスト |
-
-::: tip 使用例
-```python
-    await db.aupsert("users", {"id": 1, "name": "Alice"})
-    await db.aupsert("user:1", {"name": "Nana"})
-```
-:::
-
-
----
 
 ### `sql_insert`
 
@@ -909,6 +1040,26 @@ async def sql_delete(table_name: str, where: str, parameters: tuple | None = Non
     count = await db.sql_delete("users", "age < ?", (18,))
 ```
 :::
+
+
+---
+
+### `upsert`
+
+```python
+async def upsert(table_name: str | Any = None, data: Any = None, conflict_columns: list[str] | None = None) -> int | None
+```
+
+既存の SQL 表名と列の辞書を渡すと、`conflict_columns` 指定時には対象の一意制約に対して他の列を更新します。更新列がなければ衝突時は `DO NOTHING` です。指定を省略すると `INSERT OR REPLACE` を使うため、既存行が置き換わり ROWID が変わる場合があります。
+
+挿入・更新した行の ROWID（AFTER トリガー実行前）を返します。`DO NOTHING` では 0、`WITHOUT ROWID` など行 ID を参照できない表では `None` です。既存の表名と辞書の組に該当しない 2 引数の呼び出しは、値が `None` 以外なら KV 保存になり `None` を返します。KV に明示的に保存するには `await db.aset(key, value)` を使います。
+
+```python
+await db.create_table("users", {"id": "INTEGER", "name": "TEXT"}, primary_key="id")
+rowid = await db.upsert("users", {"id": 1, "name": "Nana"}, conflict_columns=["id"])
+```
+
+非同期版は `aupsert` でも呼び出せます。
 
 
 ---
@@ -1640,19 +1791,7 @@ async def akeys() -> list[str]
 async def avalues() -> list[Any]
 ```
 
-非同期で全値を取得
-
-#### 戻り値
-
-**Type:** `list[Any]`
-
-全値のリスト
-
-::: tip 使用例
-```python
-    values = await db.avalues()
-```
-:::
+全件の値をリストで返します。各値に `after_read` を適用します。変換前の値は `await db.to_dict()` または `await db.copy()` で取得できます。 `values` でも呼べます。
 
 
 ---
@@ -1663,19 +1802,7 @@ async def avalues() -> list[Any]
 async def aitems() -> list[tuple[str, Any]]
 ```
 
-非同期で全アイテムを取得
-
-#### 戻り値
-
-**Type:** `list[tuple[str, Any]]`
-
-全アイテムのリスト（キーと値のタプル）
-
-::: tip 使用例
-```python
-    items = await db.aitems()
-```
-:::
+全件のキーと値の組をリストで返します。各値に `after_read` を適用します。変換前の値は `await db.to_dict()` または `await db.copy()` で取得できます。 `items` でも呼べます。
 
 
 ---
@@ -1853,23 +1980,9 @@ async def ais_cached(key: str) -> bool
 async def abatch_update(mapping: dict[str, Any]) -> None
 ```
 
-非同期で一括書き込み（高速）
+全件の検証と変換に成功してから、V1 では専用の 1 トランザクションで保存します。明示トランザクションの外で呼びます。V2 と `memory_first` では一括で書き戻しを受け付けますが、ディスクへの保存は複数回のコミットに分かれたり、失敗したりすることがあります。`await db.flush(wait=True, check_errors=True)` で結果を確認します。
 
-#### 引数名
-
-| 引数名 | 型 | 説明 |
-|---|---|---|
-| `mapping` | `dict[str, Any]` | 書き込むキーと値のdict |
-
-::: tip 使用例
-```python
-    await db.batch_update({
-        "key1": "value1",
-        "key2": "value2",
-        "key3": {"nested": "data"}
-    })
-```
-:::
+非同期版は `abatch_update` でも呼び出せます。
 
 
 ---
@@ -1880,22 +1993,11 @@ async def abatch_update(mapping: dict[str, Any]) -> None
 async def abatch_update_partial(mapping: dict[str, Any]) -> dict[str, str]
 ```
 
-非同期で一括書き込み（部分成功モード）
+検証やシリアライズに失敗したキーを除外し、受け付けた分を一括処理します。拒否したキーと理由の辞書を返します。V2 の書き戻し結果は別途 `flush` で確認します。
 
-バリデーションまたはシリアライズに失敗したキーだけを拒否し、
-正常なキーは一括で保存する。返り値は拒否されたキーと理由の辞書。
+V1 では明示トランザクションの外で使います。TTL なしで組み込みの `UniqueHook("email", use_index=True)` だけを使う場合、新規の文字列キーに文字列の `email` を含む辞書を複数登録すると、既存値を一度集計して重複検査に再利用できます。先に受け付けた値が優先されます。既存キーの更新や型が混在する場合は通常の検査を使います。別接続も含めて一意性を保証するには SQL の `UNIQUE` 制約を使います。
 
-#### 引数名
-
-| 引数名 | 型 | 説明 |
-|---|---|---|
-| `mapping` | `dict[str, Any]` | 書き込むキーと値のdict |
-
-#### 戻り値
-
-**Type:** `dict[str, str]`
-
-拒否されたキー -> エラーメッセージ のdict
+非同期版は `abatch_update_partial` でも呼び出せます。
 
 
 ---
@@ -2240,10 +2342,12 @@ async def create_json_index(path: str, *, order_by_key: bool = True, include_typ
 ### `find_by`
 
 ```python
-async def find_by(path: str, value: str | int | float | None, *, limit: int = 100) -> list[str]
+async def find_by(path: str, value: str | int | float | None, *, limit: int = 100, after_key: str | None = None) -> list[str]
 ```
 
+平文 JSON の条件に一致するキーを昇順で返します。文書が必要なら `find_items_by` で同じ時点の値も取得できます。書き戻し中の値を含めるには、先に `await db.flush(wait=True, check_errors=True)` を呼びます。
 
+`None` は JSON の `null` とパス欠落の両方に一致し、真偽値と数値の 0/1 は区別します。`limit` は 0 以上の整数で、0 なら空リストです。`after_key` 自体は含みません。ページ間の更新は結果に影響します。
 
 
 ---
@@ -2586,7 +2690,7 @@ DBのデータは削除せず、メモリ上のキャッシュのみ破棄しま
 ### `atable`
 
 ```python
-async def atable(table_name: str, validator: Any | None | EllipsisType = Ellipsis, coerce: bool | EllipsisType = Ellipsis, hooks: list[NanaHook] | None | EllipsisType = Ellipsis, warn_duplicate_table_instance: bool | EllipsisType = Ellipsis) -> AsyncNanaSQLite
+async def atable(table_name: str, validator: Any | None | EllipsisType = Ellipsis, coerce: bool | EllipsisType = Ellipsis, hooks: list[NanaHook] | None | EllipsisType = Ellipsis, warn_duplicate_table_instance: bool | EllipsisType = Ellipsis, *, ttl_scope: Literal['cache', 'database'] | None = None) -> AsyncNanaSQLite
 ```
 
 非同期でサブテーブルのAsyncNanaSQLiteインスタンスを取得
@@ -2614,6 +2718,7 @@ async def atable(table_name: str, validator: Any | None | EllipsisType = Ellipsi
 | `coerce` | `bool \| EllipsisType` | ``True`` の場合、validkit-py の自動変換機能を有効にする。 指定しない場合は親インスタンスの設定を引き継ぐ。 |
 | `hooks` | `list[NanaHook] \| None \| EllipsisType` | このテーブル用のフックのリスト。 指定しない場合は親インスタンスのフックを引き継ぐ。 ``None`` を明示的に渡すとフックなしで使用できる。 |
 | `warn_duplicate_table_instance` | `bool \| EllipsisType` | 同じDB・同じテーブルの既存 table() インスタンスがある場合に警告する。 指定しない場合は親インスタンスの設定を引き継ぐ。 |
+| `ttl_scope` | `Literal[cache, database] \| None` | TTL の失効対象。Override the parent TTL scope for this child only. |
 
 #### 戻り値
 
@@ -2721,22 +2826,14 @@ async def aget_table_schema(table_name: str | None = None) -> list[dict]
 ### `alist_indexes`
 
 ```python
-async def alist_indexes(table_name: str | None = None) -> list[str]
+async def alist_indexes(table_name: str | None = None) -> list[dict[str, Any]]
 ```
 
-非同期でテーブルのインデックス一覧を取得します。
+全テーブルの明示的なインデックスを名前順で返します。`table_name` を渡すとその表に限定します。各要素は `name`（索引名）、`table`（表名）、`sql`（定義文）の辞書です。SQLite が自動作成した索引は除きます。
 
-#### 引数名
-
-| 引数名 | 型 | 説明 |
-|---|---|---|
-| `table_name` | `str \| None` | 対象のテーブル名（Noneの場合は自身のテーブル） |
-
-#### 戻り値
-
-**Type:** `list[str]`
-
-インデックス名のリスト
+```python
+indexes = await db.alist_indexes("users")
+```
 
 
 ---
@@ -2767,21 +2864,16 @@ async def aalter_table_add_column(table_name: str, column_name: str, column_type
 async def aupsert(table_name: str | Any = None, data: Any = None, conflict_columns: list[str] | None = None) -> int | None
 ```
 
-非同期で UPSERT 操作を実行します。
+既存の SQL 表名と列の辞書を渡すと、`conflict_columns` 指定時には対象の一意制約に対して他の列を更新します。更新列がなければ衝突時は `DO NOTHING` です。指定を省略すると `INSERT OR REPLACE` を使うため、既存行が置き換わり ROWID が変わる場合があります。
 
-#### 引数名
+挿入・更新した行の ROWID（AFTER トリガー実行前）を返します。`DO NOTHING` では 0、`WITHOUT ROWID` など行 ID を参照できない表では `None` です。既存の表名と辞書の組に該当しない 2 引数の呼び出しは、値が `None` 以外なら KV 保存になり `None` を返します。KV に明示的に保存するには `await db.aset(key, value)` を使います。
 
-| 引数名 | 型 | 説明 |
-|---|---|---|
-| `table_name` | `str \| Any` | テーブル名、または第2引数がNoneの場合はキー名 |
-| `data` |  | カラム名と値のdict、または第1引数がキー名の場合は値 |
-| `conflict_columns` | `list[str] \| None` | 競合判定に使用するカラム（Noneの場合はINSERT OR REPLACE） |
+```python
+await db.create_table("users", {"id": "INTEGER", "name": "TEXT"}, primary_key="id")
+rowid = await db.upsert("users", {"id": 1, "name": "Nana"}, conflict_columns=["id"])
+```
 
-#### 戻り値
-
-**Type:** `int | None`
-
-挿入/更新されたROWID。キー/値ペア指定時はNone。
+非同期版は `aupsert` でも呼び出せます。
 
 
 ---

@@ -14,17 +14,21 @@ class AsyncNanaSQLite(db_path: str, table: str = 'data', bulk_load: bool = False
 
 Initializes the AsyncNanaSQLite interface.
 
-Pass `json_backend` by keyword. Other options listed below that do not appear in the signature, such as `lock_timeout`, are accepted as keywords through `**kwargs`.
+Pass `json_backend` by keyword. Cache options including `ttl_scope` and `cache_strategy` are accepted through `**kwargs`.
 
 **Parameters:**
 
 - `db_path` (str): Path to the SQLite database file.
 - `table` (str, optional): Table name to use for storage. Defaults to `"data"`.
-- `json_backend` (keyword-only, 1.8.0rc1) — `"auto"` (default) uses `orjson` if importable, otherwise standard `json`. Set `"json"` or `"orjson"` to require a specific backend.
+- `json_backend` (keyword-only, 1.8.0rc2) — `"auto"` (default) uses `orjson` if importable, otherwise standard `json`. Set `"json"` or `"orjson"` to require a specific backend.
+- Choose `"unbounded"` (default), `"lru"` or `"ttl"` for `cache_strategy`. Set `cache_size` in entries and `cache_ttl` in seconds.
+- Use `ttl_scope` with settings such as `cache_strategy="ttl", cache_ttl=60`. With `"cache"`, only the cached entry expires. With `"database"`, detection of expiry also triggers an attempt to delete the unchanged stored row. Cached misses, capacity evictions and cache clears never trigger row deletion.
+- `ttl_scope=None` (default) follows the existing `cache_persistence_ttl` setting. `False` (default) means `"cache"` and `True` means `"database"`. Conflicting settings, unknown values and explicit scopes on non-TTL caches raise `NanaSQLiteValidationError`.
+- Deadlines live in memory. A restart or another connection's changes can prevent deletion. A byte-identical rewrite can go undetected if SQLite records no change. For strict retention, store a deadline in a SQL column and check it on reads and deletes.
 - `max_workers` (int, optional): Maximum number of threads in the thread pool. Defaults to `5`.
-  - Increase this for high-concurrency read workloads.
+- Set `max_pending_operations` to a positive integer to bound queued and running work across the parent and its children. With this limit enabled, `admission_timeout` sets a deadline in seconds for admission and for waiting before a transaction starts. Running jobs have no execution deadline from this setting.
 - `read_pool_size` (int, optional): Size of the dedicated read-only connection pool. Defaults to `0` (disabled).
-  - Snapshot reads use the main connection in a single worker even when a pool is configured.
+  - `aget` and snapshot reads use the main connection. During explicit transactions `fetch_one`, `fetch_all` and the `query` methods also use it so they can see the transaction’s own pending changes.
 - `lock_timeout` (float | None, optional): Maximum number of seconds to wait for the internal lock. If the lock cannot be acquired within this time, `NanaSQLiteLockError` is raised. `None` (default) waits indefinitely. Sub-tables inherit the parent setting.
 - `strict_sql_validation`, `allowed_sql_functions`, etc.: Same security parameters as `NanaSQLite`.
 - `validator` (dict | Schema | None, optional): A validkit-py validation schema. Behaves identically to the `validator` parameter of `NanaSQLite`. Validates values on every write and raises `NanaSQLiteValidationError` on schema violations. Requires `pip install nanasqlite[validation]`. (v1.3.4b2+)
@@ -40,7 +44,7 @@ Pass `json_backend` by keyword. Other options listed below that do not appear in
 db.json_backend
 ```
 
-**Read-only, 1.8.0rc1.** Reports the selected backend, `"json"` or `"orjson"`. Child tables created with `table()` inherit it. `HAS_ORJSON` only reports whether `orjson` is importable. Opening with `json_backend="orjson"` raises `ImportError` when unavailable. Invalid settings raise `NanaSQLiteValidationError`. See [choosing a JSON backend](/en/json_compatibility.md) for the standard-library example, exceptions and advisories.
+**Read-only, 1.8.0rc2.** Reports the selected backend, `"json"` or `"orjson"`. Child tables created with `table()` inherit it. `HAS_ORJSON` only reports whether `orjson` is importable. Opening with `json_backend="orjson"` raises `ImportError` when unavailable. Invalid settings raise `NanaSQLiteValidationError`. See [choosing a JSON backend](/en/json_compatibility.md) for the standard-library example, exceptions and advisories.
 
 ---
 
@@ -60,7 +64,7 @@ Drain accepted work and close; caller cancellation is shielded.
 ### `table`
 
 ```python
-async def table(table_name: str, validator: Any | None | EllipsisType = Ellipsis, coerce: bool | EllipsisType = Ellipsis, hooks: list[NanaHook] | None | EllipsisType = Ellipsis, warn_duplicate_table_instance: bool | EllipsisType = Ellipsis) -> AsyncNanaSQLite
+async def table(table_name: str, validator: Any | None | EllipsisType = Ellipsis, coerce: bool | EllipsisType = Ellipsis, hooks: list[NanaHook] | None | EllipsisType = Ellipsis, warn_duplicate_table_instance: bool | EllipsisType = Ellipsis, *, ttl_scope: Literal['cache', 'database'] | None = None) -> AsyncNanaSQLite
 ```
 
 Asynchronously creates a new `AsyncNanaSQLite` instance for a sub-table.
@@ -68,6 +72,7 @@ Shares the thread pool and connection with the parent.
 
 **Parameters:**
 - `table_name` (str): The name of the sub-table.
+- The keyword-only `ttl_scope` inherits the parent’s scope when omitted. With a TTL parent, `await db.table("events", ttl_scope="cache")` retains the child’s stored rows. `"database"` also attempts to delete expired rows. An explicit scope with a non-TTL cache raises `NanaSQLiteValidationError`.
 - `validator` (dict | Schema | None, optional): A validkit-py schema for this sub-table. When omitted, the parent's schema is inherited automatically. Pass `None` explicitly to disable validation for this sub-table. (v1.3.4b2+)
 - `coerce` (bool, optional): When `True`, enables auto-conversion for this sub-table. When omitted, the parent's `coerce` setting is inherited automatically. (v1.3.4b2+)
 - `warn_duplicate_table_instance` (bool | None, optional): Warns when another live `table()` instance targets the same database and table. Pass `False` when intentional. (v1.5.8+)
@@ -128,15 +133,7 @@ async def keys() -> list[str]
 async def values() -> list[Any]
 ```
 
-#### Returns
-
-**Type:** `list[Any]`
-
-::: tip Example
-```python
-    values = await db.avalues()
-```
-:::
+Returns a list of all values. Applies `after_read` to each value. Use `await db.to_dict()` or `await db.copy()` to read values before that hook. Also available as `values`.
 
 
 ---
@@ -147,15 +144,7 @@ async def values() -> list[Any]
 async def items() -> list[tuple[str, Any]]
 ```
 
-#### Returns
-
-**Type:** `list[tuple[str, Any]]`
-
-::: tip Example
-```python
-    items = await db.aitems()
-```
-:::
+Returns a list of all key-value pairs. Applies `after_read` to each value. Use `await db.to_dict()` or `await db.copy()` to read values before that hook. Also available as `items`.
 
 
 ---
@@ -210,6 +199,42 @@ async def clear_cache() -> None
 ---
 
 ## Data Management
+
+### `aiter_keys`
+
+```python
+async def aiter_keys(batch_size: int = 1000, *, after_key: str | None = None) -> AsyncIterator[str]
+```
+
+Yields stored keys in ascending order using a positive integer `batch_size`. Pass the last processed key as `after_key` to resume strictly after it. Skips reading and decoding values, read hooks and cache population.
+
+In V2, iteration flushes pending writes first and raises `NanaSQLiteDatabaseError` if failures remain. Later pages can see concurrent changes. For a stable export, iterate over a verified backup. `aiter_keys` returns the same kind of asynchronous iterator. Use `async for` directly without `await`.
+
+```python
+async for key in db.iter_keys(batch_size=250, after_key="job:01"):
+    print(key)
+```
+
+
+---
+
+### `iter_keys`
+
+```python
+async def iter_keys(batch_size: int = 1000, *, after_key: str | None = None) -> AsyncIterator[str]
+```
+
+Yields stored keys in ascending order using a positive integer `batch_size`. Pass the last processed key as `after_key` to resume strictly after it. Skips reading and decoding values, read hooks and cache population.
+
+In V2, iteration flushes pending writes first and raises `NanaSQLiteDatabaseError` if failures remain. Later pages can see concurrent changes. For a stable export, iterate over a verified backup. `aiter_keys` returns the same kind of asynchronous iterator. Use `async for` directly without `await`.
+
+```python
+async for key in db.iter_keys(batch_size=250, after_key="job:01"):
+    print(key)
+```
+
+
+---
 
 ### `aflush`
 
@@ -425,27 +450,49 @@ async def is_cached(key: str) -> bool
 
 ---
 
+### `aget_cache_stats`
+
+```python
+async def aget_cache_stats() -> dict[str, Any]
+```
+
+Reports current cache occupancy for this instance. Keys, values and cumulative hit rates are excluded. The count leaves cached entries and LRU order unchanged and reads no stored SQLite rows. TTL and LRU may require scanning the cache. The first call still initializes the database as usual.
+
+- `strategy` is `"unbounded"`, `"lru"` or `"ttl"`. `capacity` is the configured entry limit, or `None` if unset.
+- `entries` sums `positive_entries` (cached values including `None`) and `negative_entries` (known misses). Expired entries are excluded. In `"unbounded"` mode with `cache_size`, known misses have a separate limit.
+- `ttl_seconds` gives the lifetime in seconds and `ttl_scope` is `"cache"` or `"database"`. Both are `None` outside TTL mode.
+
+You can also call this method as `aget_cache_stats`.
+
+
+---
+
+### `get_cache_stats`
+
+```python
+async def get_cache_stats() -> dict[str, Any]
+```
+
+Reports current cache occupancy for this instance. Keys, values and cumulative hit rates are excluded. The count leaves cached entries and LRU order unchanged and reads no stored SQLite rows. TTL and LRU may require scanning the cache. The first call still initializes the database as usual.
+
+- `strategy` is `"unbounded"`, `"lru"` or `"ttl"`. `capacity` is the configured entry limit, or `None` if unset.
+- `entries` sums `positive_entries` (cached values including `None`) and `negative_entries` (known misses). Expired entries are excluded. In `"unbounded"` mode with `cache_size`, known misses have a separate limit.
+- `ttl_seconds` gives the lifetime in seconds and `ttl_scope` is `"cache"` or `"database"`. Both are `None` outside TTL mode.
+
+You can also call this method as `aget_cache_stats`.
+
+
+---
+
 ### `batch_update`
 
 ```python
 async def batch_update(mapping: dict[str, Any]) -> None
 ```
 
-#### Parameter
+Validates and converts all entries first. V1 saves them in its own transaction. Call outside an explicit transaction. V2 and `memory_first` accept the batch for write-back together. Persistence may span multiple commits or fail later. Check the outcome with `await db.flush(wait=True, check_errors=True)`.
 
-| Parameter | Type | Description |
-|---|---|---|
-| `mapping` | `dict[str, Any]` |  |
-
-::: tip Example
-```python
-    await db.batch_update({
-        "key1": "value1",
-        "key2": "value2",
-        "key3": {"nested": "data"}
-    })
-```
-:::
+You can also call this method as `abatch_update`.
 
 
 ---
@@ -456,12 +503,11 @@ async def batch_update(mapping: dict[str, Any]) -> None
 async def batch_update_partial(mapping: dict[str, Any]) -> dict[str, str]
 ```
 
-#### Parameter
+Processes accepted entries as a batch and returns a dictionary mapping rejected keys to validation or serialization errors. Check V2 persistence separately with `flush`.
 
-| Parameter | Type | Description |
-|---|---|---|
-| `mapping` | `dict[str, Any]` |  |
+In V1 call outside an explicit transaction. With TTL disabled and the built-in `UniqueHook("email", use_index=True)` as the only hook, a batch of new string keys and dictionaries with string email addresses can reuse one scan of existing values for duplicate checks. The first accepted value wins. Updates and mixed types use the ordinary checks. Use a SQL `UNIQUE` constraint to enforce uniqueness across connections.
 
+You can also call this method as `abatch_update_partial`.
 
 
 ---
@@ -571,13 +617,15 @@ Reads cached entries first and fetches missing keys in batches. A single call ca
 async def abatch_get_snapshot(keys: list[str], *, require_all: bool = False, chunk_size: int = 900) -> dict[str, Any]
 ```
 
-**1.8.0rc1 (release candidate).** Reads all keys from one SQLite snapshot, including across multiple queries. Bypasses the application cache and leaves it unchanged. The dictionary includes existing keys once each. Key order is unspecified. Stored JSON `null` appears as `None`. Set `require_all=True` to raise `KeyError` on the first missing key in input order. Use `chunk_size` (integer 1–900) to limit keys per query.
+**1.8.0rc2 (release candidate).** Reads all keys from one SQLite snapshot, including across multiple queries. Bypasses the application cache and leaves it unchanged. The dictionary includes existing keys once each. Key order is unspecified. Stored JSON `null` appears as `None`. Set `require_all=True` to raise `KeyError` on the first missing key in input order. Use `chunk_size` (integer 1–900) to limit keys per query.
 
 ```python
 quote = await db.abatch_get_snapshot(["price", "currency"], require_all=True)
 ```
 
 Requires v1 immediate persistence and an idle connection. See [snapshot reads](/en/snapshot_reads.md) for supported modes, exceptions and examples.
+
+Result keys preserve the input spelling. With `NOCASE`, requesting both `"Alice"` and `"alice"` produces two entries even if both match one stored row.
 
 
 ---
@@ -588,13 +636,137 @@ Requires v1 immediate persistence and an idle connection. See [snapshot reads](/
 async def abatch_contains_snapshot(keys: list[str], *, chunk_size: int = 900) -> dict[str, bool]
 ```
 
-**1.8.0rc1 (release candidate).** Checks key existence in one SQLite snapshot without decoding values or touching the cache. The result includes each distinct key once. Key order is unspecified. A stored `None` returns `True` and an absent key returns `False`. Use `chunk_size` (integer 1–900) to limit keys per query.
+**1.8.0rc2 (release candidate).** Checks key existence in one SQLite snapshot without decoding values or touching the cache. The result includes each distinct key once. Key order is unspecified. A stored `None` returns `True` and an absent key returns `False`. Use `chunk_size` (integer 1–900) to limit keys per query.
 
 ```python
 flags = await db.abatch_contains_snapshot(["tax", "discount"])
 ```
 
 Requires v1 immediate persistence and an idle connection. See [snapshot reads](/en/snapshot_reads.md) for supported modes, exceptions and examples.
+
+Result keys preserve the input spelling. With `NOCASE`, requesting both `"Alice"` and `"alice"` produces two entries even if both match one stored row.
+
+
+---
+
+### `acount_present`
+
+```python
+async def acount_present(keys: list[str], *, chunk_size: int = 900) -> int
+```
+
+Counts distinct requested strings that match a stored key at one SQLite snapshot. An empty list returns 0. Duplicates count once and a stored `None` counts as present. With `NOCASE`, `"Alice"` and `"alice"` count as two matches even if they refer to one row. Set `chunk_size` to 1–900. The connection’s variable limit can reduce the actual chunk size. Skips value decoding, result dictionary creation and cache updates. Encrypted stores are supported.
+
+Use immediate V1 persistence with the default cache or LRU. TTL, hooks, a `validator`, V2 or `memory_first` raise `NanaSQLiteValidationError`. An active transaction or read cursor on the same connection raises `NanaSQLiteTransactionError`.
+
+```python
+present = await db.count_present(["job:01", "job:01", "job:02"])
+```
+
+You can also call this method as `acount_present`.
+
+
+---
+
+### `count_present`
+
+```python
+async def count_present(keys: list[str], *, chunk_size: int = 900) -> int
+```
+
+Counts distinct requested strings that match a stored key at one SQLite snapshot. An empty list returns 0. Duplicates count once and a stored `None` counts as present. With `NOCASE`, `"Alice"` and `"alice"` count as two matches even if they refer to one row. Set `chunk_size` to 1–900. The connection’s variable limit can reduce the actual chunk size. Skips value decoding, result dictionary creation and cache updates. Encrypted stores are supported.
+
+Use immediate V1 persistence with the default cache or LRU. TTL, hooks, a `validator`, V2 or `memory_first` raise `NanaSQLiteValidationError`. An active transaction or read cursor on the same connection raises `NanaSQLiteTransactionError`.
+
+```python
+present = await db.count_present(["job:01", "job:01", "job:02"])
+```
+
+You can also call this method as `acount_present`.
+
+
+---
+
+### `aput_if_absent`
+
+```python
+async def aput_if_absent(key: str, value: Any) -> bool
+```
+
+Atomically inserts a missing key in SQLite. Returns `True` on insertion and `False` for an existing key, including one storing `None`. The candidate value must be serializable even on conflict. Other constraint violations raise errors. Encrypted stores are supported.
+
+Use immediate V1 persistence with the default cache or LRU. TTL, hooks, a `validator`, V2 or `memory_first` raise `NanaSQLiteValidationError`. An active transaction or read cursor on the same connection raises `NanaSQLiteTransactionError`. Cancellation after submission can leave a completed write. Check the result before retrying.
+
+```python
+created = await db.put_if_absent("job:01", {"state": "ready"})
+```
+
+You can also call this method as `aput_if_absent`.
+
+
+---
+
+### `put_if_absent`
+
+```python
+async def put_if_absent(key: str, value: Any) -> bool
+```
+
+Atomically inserts a missing key in SQLite. Returns `True` on insertion and `False` for an existing key, including one storing `None`. The candidate value must be serializable even on conflict. Other constraint violations raise errors. Encrypted stores are supported.
+
+Use immediate V1 persistence with the default cache or LRU. TTL, hooks, a `validator`, V2 or `memory_first` raise `NanaSQLiteValidationError`. An active transaction or read cursor on the same connection raises `NanaSQLiteTransactionError`. Cancellation after submission can leave a completed write. Check the result before retrying.
+
+```python
+created = await db.put_if_absent("job:01", {"state": "ready"})
+```
+
+You can also call this method as `aput_if_absent`.
+
+
+---
+
+### `afind_items_by`
+
+```python
+async def afind_items_by(path: str, value: str | int | float | None, *, limit: int = 100, after_key: str | None = None) -> list[tuple[str, Any]]
+```
+
+Filters plaintext JSON and reads the matching documents in one SELECT. Returns key-value pairs in ascending key order. Use `find_by` for keys alone. Encrypted stores raise `NanaSQLiteDatabaseError`.
+
+`None` matches both JSON null and missing paths. Booleans are distinct from numeric 0 and 1. Use a non-negative integer for `limit`. Zero returns an empty list. The `after_key` boundary is exclusive. Changes between pages may affect later results.
+
+Use immediate V1 persistence with the default cache or LRU. TTL, hooks, a `validator`, V2 or `memory_first` raise `NanaSQLiteValidationError`. An active transaction or read cursor on the same connection raises `NanaSQLiteTransactionError`.
+
+```python
+page = await db.find_items_by("$.state", "ready", limit=25)
+if page:
+    more = await db.find_items_by("$.state", "ready", limit=25, after_key=page[-1][0])
+```
+
+You can also call this method as `afind_items_by`.
+
+
+---
+
+### `find_items_by`
+
+```python
+async def find_items_by(path: str, value: str | int | float | None, *, limit: int = 100, after_key: str | None = None) -> list[tuple[str, Any]]
+```
+
+Filters plaintext JSON and reads the matching documents in one SELECT. Returns key-value pairs in ascending key order. Use `find_by` for keys alone. Encrypted stores raise `NanaSQLiteDatabaseError`.
+
+`None` matches both JSON null and missing paths. Booleans are distinct from numeric 0 and 1. Use a non-negative integer for `limit`. Zero returns an empty list. The `after_key` boundary is exclusive. Changes between pages may affect later results.
+
+Use immediate V1 persistence with the default cache or LRU. TTL, hooks, a `validator`, V2 or `memory_first` raise `NanaSQLiteValidationError`. An active transaction or read cursor on the same connection raises `NanaSQLiteTransactionError`.
+
+```python
+page = await db.find_items_by("$.state", "ready", limit=25)
+if page:
+    more = await db.find_items_by("$.state", "ready", limit=25, after_key=page[-1][0])
+```
+
+You can also call this method as `afind_items_by`.
 
 
 ---
@@ -606,6 +778,8 @@ Requires v1 immediate persistence and an idle connection. See [snapshot reads](/
 ```python
 async def begin_transaction() -> None
 ```
+
+Reserve all tables on this connection for the current task.
 
 ::: tip Example
 ```python
@@ -628,6 +802,8 @@ async def begin_transaction() -> None
 async def commit() -> None
 ```
 
+A cancelled await may still have committed. Check before retrying.
+
 ::: tip Example
 ```python
     await db.commit()
@@ -642,6 +818,8 @@ async def commit() -> None
 ```python
 async def rollback() -> None
 ```
+
+If the owner task has exited, another task may roll back on the opening wrapper.
 
 ::: tip Example
 ```python
@@ -678,6 +856,9 @@ async def in_transaction() -> bool
 def transaction()
 ```
 
+Await calls directly in the opening task. Other tasks get NanaSQLiteTransactionError.
+Cleanup waits for submitted work even after cancellation and ignores admission_timeout.
+
 ::: tip Example
 ```python
     async with db.transaction():
@@ -690,30 +871,6 @@ def transaction()
 ---
 
 ## SQL Wrapper (CRUD)
-
-### `upsert`
-
-```python
-async def upsert(table_name: str | None = None, data: dict[str, Any] | Any | None = None, *, conflict_columns: list[str] | None = None) -> None
-```
-
-#### Parameter
-
-| Parameter | Type | Description |
-|---|---|---|
-| `table_name` | `str \| None` |  |
-| `data` | `dict[str, Any] \| Any \| None` |  |
-| `conflict_columns` | `list[str] \| None` |  |
-
-::: tip Example
-```python
-    await db.aupsert("users", {"id": 1, "name": "Alice"})
-    await db.aupsert("user:1", {"name": "Nana"})
-```
-:::
-
-
----
 
 ### `sql_insert`
 
@@ -800,6 +957,26 @@ async def sql_delete(table_name: str, where: str, parameters: tuple | None = Non
     count = await db.sql_delete("users", "age < ?", (18,))
 ```
 :::
+
+
+---
+
+### `upsert`
+
+```python
+async def upsert(table_name: str | Any = None, data: Any = None, conflict_columns: list[str] | None = None) -> int | None
+```
+
+Pass an existing SQL table name and a dictionary of columns. With `conflict_columns`, a conflict on that unique key updates the other supplied columns. If there are none to update, the conflict uses `DO NOTHING`. Omitting the option uses `INSERT OR REPLACE`, which can replace the row and change its ROWID.
+
+Returns the inserted or updated ROWID before AFTER triggers, 0 for `DO NOTHING`, or `None` for tables without an accessible row ID, such as `WITHOUT ROWID`. A two-argument call with a non-`None` value that does not match an existing table and dictionary performs a KV write and returns `None`. Use `await db.aset(key, value)` for an explicit KV write.
+
+```python
+await db.create_table("users", {"id": "INTEGER", "name": "TEXT"}, primary_key="id")
+rowid = await db.upsert("users", {"id": 1, "name": "Nana"}, conflict_columns=["id"])
+```
+
+You can also call this method as `aupsert`.
 
 
 ---
@@ -1455,15 +1632,7 @@ async def akeys() -> list[str]
 async def avalues() -> list[Any]
 ```
 
-#### Returns
-
-**Type:** `list[Any]`
-
-::: tip Example
-```python
-    values = await db.avalues()
-```
-:::
+Returns a list of all values. Applies `after_read` to each value. Use `await db.to_dict()` or `await db.copy()` to read values before that hook. Also available as `values`.
 
 
 ---
@@ -1474,15 +1643,7 @@ async def avalues() -> list[Any]
 async def aitems() -> list[tuple[str, Any]]
 ```
 
-#### Returns
-
-**Type:** `list[tuple[str, Any]]`
-
-::: tip Example
-```python
-    items = await db.aitems()
-```
-:::
+Returns a list of all key-value pairs. Applies `after_read` to each value. Use `await db.to_dict()` or `await db.copy()` to read values before that hook. Also available as `items`.
 
 
 ---
@@ -1639,21 +1800,9 @@ async def ais_cached(key: str) -> bool
 async def abatch_update(mapping: dict[str, Any]) -> None
 ```
 
-#### Parameter
+Validates and converts all entries first. V1 saves them in its own transaction. Call outside an explicit transaction. V2 and `memory_first` accept the batch for write-back together. Persistence may span multiple commits or fail later. Check the outcome with `await db.flush(wait=True, check_errors=True)`.
 
-| Parameter | Type | Description |
-|---|---|---|
-| `mapping` | `dict[str, Any]` |  |
-
-::: tip Example
-```python
-    await db.batch_update({
-        "key1": "value1",
-        "key2": "value2",
-        "key3": {"nested": "data"}
-    })
-```
-:::
+You can also call this method as `abatch_update`.
 
 
 ---
@@ -1664,12 +1813,11 @@ async def abatch_update(mapping: dict[str, Any]) -> None
 async def abatch_update_partial(mapping: dict[str, Any]) -> dict[str, str]
 ```
 
-#### Parameter
+Processes accepted entries as a batch and returns a dictionary mapping rejected keys to validation or serialization errors. Check V2 persistence separately with `flush`.
 
-| Parameter | Type | Description |
-|---|---|---|
-| `mapping` | `dict[str, Any]` |  |
+In V1 call outside an explicit transaction. With TTL disabled and the built-in `UniqueHook("email", use_index=True)` as the only hook, a batch of new string keys and dictionaries with string email addresses can reuse one scan of existing values for duplicate checks. The first accepted value wins. Updates and mixed types use the ordinary checks. Use a SQL `UNIQUE` constraint to enforce uniqueness across connections.
 
+You can also call this method as `abatch_update_partial`.
 
 
 ---
@@ -1974,10 +2122,12 @@ Create an opt-in JSON expression index in the executor.
 ### `find_by`
 
 ```python
-async def find_by(path: str, value: str | int | float | None, *, limit: int = 100) -> list[str]
+async def find_by(path: str, value: str | int | float | None, *, limit: int = 100, after_key: str | None = None) -> list[str]
 ```
 
-Find keys by scalar JSON value in committed rows.
+Returns matching keys from plaintext JSON in ascending order. To read documents at the same point in time as the filter, use `find_items_by`. Call `await db.flush(wait=True, check_errors=True)` first to include buffered writes.
+
+`None` matches both JSON null and missing paths. Booleans are distinct from numeric 0 and 1. Use a non-negative integer for `limit`. Zero returns an empty list. The `after_key` boundary is exclusive. Changes between pages may affect later results.
 
 
 ---
@@ -2282,7 +2432,7 @@ async def aclear_cache() -> None
 ### `atable`
 
 ```python
-async def atable(table_name: str, validator: Any | None | EllipsisType = Ellipsis, coerce: bool | EllipsisType = Ellipsis, hooks: list[NanaHook] | None | EllipsisType = Ellipsis, warn_duplicate_table_instance: bool | EllipsisType = Ellipsis) -> AsyncNanaSQLite
+async def atable(table_name: str, validator: Any | None | EllipsisType = Ellipsis, coerce: bool | EllipsisType = Ellipsis, hooks: list[NanaHook] | None | EllipsisType = Ellipsis, warn_duplicate_table_instance: bool | EllipsisType = Ellipsis, *, ttl_scope: Literal['cache', 'database'] | None = None) -> AsyncNanaSQLite
 ```
 
 sub1 = await db.table("users")
@@ -2298,6 +2448,7 @@ sub1 = await db.table("users")
 | `coerce` | `bool \| EllipsisType` |  |
 | `hooks` | `list[NanaHook] \| None \| EllipsisType` |  |
 | `warn_duplicate_table_instance` | `bool \| EllipsisType` |  |
+| `ttl_scope` | `Literal[cache, database] \| None` |  |
 
 #### Returns
 
@@ -2367,15 +2518,14 @@ async def aget_table_schema(table_name: str | None = None) -> list[dict]
 ### `alist_indexes`
 
 ```python
-async def alist_indexes(table_name: str | None = None) -> list[str]
+async def alist_indexes(table_name: str | None = None) -> list[dict[str, Any]]
 ```
 
-#### Parameter
+Lists explicit indexes across all tables by name. Pass `table_name` to restrict the result to one table. Each dictionary contains `name` (index), `table` and `sql` (definition). SQLite’s automatic indexes are excluded.
 
-| Parameter | Type | Description |
-|---|---|---|
-| `table_name` | `str \| None` |  |
-
+```python
+indexes = await db.alist_indexes("users")
+```
 
 
 ---
@@ -2394,13 +2544,16 @@ async def aalter_table_add_column(table_name: str, column_name: str, column_type
 async def aupsert(table_name: str | Any = None, data: Any = None, conflict_columns: list[str] | None = None) -> int | None
 ```
 
-#### Parameter
+Pass an existing SQL table name and a dictionary of columns. With `conflict_columns`, a conflict on that unique key updates the other supplied columns. If there are none to update, the conflict uses `DO NOTHING`. Omitting the option uses `INSERT OR REPLACE`, which can replace the row and change its ROWID.
 
-| Parameter | Type | Description |
-|---|---|---|
-| `table_name` | `str \| Any` |  |
-| `conflict_columns` | `list[str] \| None` |  |
+Returns the inserted or updated ROWID before AFTER triggers, 0 for `DO NOTHING`, or `None` for tables without an accessible row ID, such as `WITHOUT ROWID`. A two-argument call with a non-`None` value that does not match an existing table and dictionary performs a KV write and returns `None`. Use `await db.aset(key, value)` for an explicit KV write.
 
+```python
+await db.create_table("users", {"id": "INTEGER", "name": "TEXT"}, primary_key="id")
+rowid = await db.upsert("users", {"id": 1, "name": "Nana"}, conflict_columns=["id"])
+```
+
+You can also call this method as `aupsert`.
 
 
 ---

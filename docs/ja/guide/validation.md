@@ -26,12 +26,12 @@ v1.5.0 以降、より柔軟な **[Ultimate Hooks](./hooks.md)** が導入され
 python -m pip install "nanasqlite[validation]"
 
 # リリース候補
-python -m pip install "nanasqlite[validation]==1.8.0rc1"
+python -m pip install "nanasqlite[validation]==1.8.0rc2"
 ```
 
 zsh などでは `pip install nanasqlite[validation]` の角括弧がファイル名のパターンとして解釈されることがあります。上の例のように引用符で囲んでください。
 
-`validator` に `None` 以外を指定すると、作成時に `validkit-py` が使えるかを確認します。1.8.0rc1 では `AsyncNanaSQLite` も同期版と同じく、利用できなければ最初の操作を待たずに `ImportError` を送出します。既定の `validator=None` では追加のインストールは不要です。
+`validator` に `None` 以外を指定すると、作成時に `validkit-py` が使えるかを確認します。1.8.0rc2 では `AsyncNanaSQLite` も同期版と同じく、利用できなければ最初の操作を待たずに `ImportError` を送出します。既定の `validator=None` では追加のインストールは不要です。
 
 実行時には、オプション依存が利用可能かどうかを確認できます。
 

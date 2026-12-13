@@ -1,5 +1,7 @@
 # Persistence diagnostics, admission limits and streaming
 
+Check transaction ownership and V2 flush results before retrying writes. [Choosing an operation and upgrading to RC2](./rc2)
+
 These APIs are available starting in v1.6.1. Existing settings remain the default.
 
 In v1.6.2, `table()` children and grandchildren inherit encryption and SQL validation settings. Existing child-table plaintext is not automatically migrated. Before migration, back up the database, read values using the previous settings, rewrite them using encryption, and verify both persisted ciphertext and successful decryption.
@@ -79,4 +81,4 @@ Checks and cache use share a lock. Transactional entries are not reused, protect
 
 Auto mode supports immediate persistence, including normal TTL/LRU caches and encryption. It rejects v2, memory-first and persistence TTL, avoiding conflicts with unsaved values and expiration management. Polling costs extra time, and own-connection writes also invalidate caches; retain manual mode for the fastest cached reads.
 
-To combine related keys in one result, use [snapshot reads](./snapshot_reads.md) in 1.8.0rc1. The first read determines the snapshot across all SQL chunks. Ordinary `auto` checks continue to work independently on later cached reads.
+To combine related keys in one result, use [snapshot reads](./snapshot_reads.md) in 1.8.0rc2. The first read determines the snapshot across all SQL chunks. Ordinary `auto` checks continue to work independently on later cached reads.

@@ -347,7 +347,7 @@ async def test_async_snapshot_bypasses_full_cache_hit(tmp_path):
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "method,expected",
-    [("abatch_get_snapshot", {"original": 42}), ("abatch_contains_snapshot", {"original": True})],
+    [("abatch_get_snapshot", {"original": 42}), ("abatch_contains_snapshot", {"original": True}), ("acount_present", 1)],
 )
 async def test_async_snapshot_freezes_keys_before_queueing_on_shared_executor(method, expected):
     async with AsyncNanaSQLite(":memory:", max_workers=1) as db:
@@ -372,7 +372,7 @@ async def test_async_snapshot_freezes_keys_before_queueing_on_shared_executor(me
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("method", ["abatch_get_snapshot", "abatch_contains_snapshot"])
+@pytest.mark.parametrize("method", ["abatch_get_snapshot", "abatch_contains_snapshot", "acount_present"])
 async def test_cancelled_snapshot_retains_admission_until_worker_finishes(tmp_path, method):
     path = str(tmp_path / "cancel.db")
     async with AsyncNanaSQLite(path, max_pending_operations=1, admission_timeout=0.05) as db:

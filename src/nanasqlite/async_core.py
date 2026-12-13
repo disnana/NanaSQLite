@@ -31,7 +31,7 @@ import queue
 import weakref
 from collections.abc import AsyncIterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from typing import Any, Literal
 
 import apsw
@@ -55,8 +55,9 @@ from .core import (
     V2Config,
     _is_read_sql,
     _resolve_json_backend,
+    _resolve_ttl_scope,
 )
-from .exceptions import NanaSQLiteClosedError, NanaSQLiteDatabaseError
+from .exceptions import NanaSQLiteClosedError, NanaSQLiteDatabaseError, NanaSQLiteTransactionError
 from .protocols import NanaHook
 
 
@@ -67,6 +68,36 @@ class _Admission:
         self.semaphore = asyncio.Semaphore(limit) if limit is not None else None
         self.active: set[asyncio.Future] = set()
         self.closing = False
+        self.transaction_owner: asyncio.Task | None = None
+
+    def check_owner(self) -> None:
+        if self.transaction_owner is None:
+            return
+        try:
+            task = asyncio.current_task()
+        except RuntimeError:
+            task = None  # sync_db accessed from a thread without an event loop
+        if self.transaction_owner is not task:
+            raise NanaSQLiteTransactionError(
+                "Another task owns this transaction. Use the opening task or a separate connection."
+            )
+
+    async def run_owned(self, future: asyncio.Future) -> Any:
+        """Drain the single transaction worker before delivering even repeated cancellation."""
+        self.active.add(future)
+        try:
+            return await asyncio.shield(future)
+        except asyncio.CancelledError:
+            # A second cancellation must not allow rollback to race the worker.
+            # wait() does not cancel its input, nor does it propagate its error.
+            while not future.done():
+                with suppress(asyncio.CancelledError):
+                    await asyncio.wait((future,))
+            if not future.cancelled():
+                future.exception()
+            raise
+        finally:
+            self.active.discard(future)
 
     def completed(self, future: asyncio.Future) -> None:
         self.active.discard(future)
@@ -138,6 +169,8 @@ class AsyncNanaSQLite:
         """
         Args:
             db_path: SQLiteデータベースファイルのパス
+            ttl_scope: TTL の失効対象。"cache" keeps SQLite rows (default), "database"
+                also attempts to delete the unchanged row. Not a durable deadline.
             json_backend: "auto" (default) uses orjson when available, otherwise json.
                 Select "json" for the standard library or "orjson" to require the optional package.
             table: 使用するテーブル名 (デフォルト: "data")
@@ -178,7 +211,9 @@ class AsyncNanaSQLite:
         read_pool_size = kwargs.get("read_pool_size", 0)
         cache_size = kwargs.get("cache_size")
         cache_ttl = kwargs.get("cache_ttl")
-        cache_persistence_ttl = kwargs.get("cache_persistence_ttl", False)
+        cache_persistence_ttl = _resolve_ttl_scope(
+            cache_strategy, kwargs.get("ttl_scope"), kwargs.get("cache_persistence_ttl")
+        )
         encryption_mode = kwargs.get("encryption_mode", "aes-gcm")
         lock_timeout = kwargs.get("lock_timeout")
         # override coerce from kwargs if provided (v1 signature compatibility)
@@ -261,6 +296,7 @@ class AsyncNanaSQLite:
         self._v2_enable_metrics = v2_enable_metrics
 
         self._closed = False
+        self._table_parent: AsyncNanaSQLite | None = None
         self._child_instances = weakref.WeakSet()  # WeakSetによる弱参照追跡（死んだ参照は自動的にクリーンアップ）
         self._is_connection_owner = True
 
@@ -318,11 +354,14 @@ class AsyncNanaSQLite:
             if not getattr(self, "_is_connection_owner", True):
                 raise NanaSQLiteClosedError(f"Parent database connection is closed (table: {self._table!r})")
             raise NanaSQLiteClosedError("Database connection is closing or closed")
-        if self._admission is not None and self._admission.closing:
+        if self._admission.closing:
             raise NanaSQLiteClosedError("Parent database connection is closing or closed")
+        # Cache hits bypass the executor. Check again after a shared initialization.
+        self._admission.check_owner()
         task = self._initialization_task
         if task is not None and not task.done():
             await asyncio.shield(task)
+            self._admission.check_owner()
             return
         if self._db is not None:
             return
@@ -331,6 +370,7 @@ class AsyncNanaSQLite:
         # Observe failure even if every waiting caller has been cancelled.
         task.add_done_callback(self._initialization_completed)
         await asyncio.shield(task)
+        self._admission.check_owner()
 
     def _initialization_completed(self, task: asyncio.Task) -> None:
         if not task.cancelled():
@@ -427,9 +467,9 @@ class AsyncNanaSQLite:
     def _read_connection(self):
         """
         Context manager to yield a connection for read-only operations.
-        Yields a pooled connection if available, otherwise yields the main DB connection.
+        Read uncommitted changes on the main connection during an explicit transaction.
         """
-        if self._read_pool is None:
+        if self._read_pool is None or self._db.in_transaction():
             with self._db._lock:
                 yield self._db._connection
             return
@@ -456,6 +496,13 @@ class AsyncNanaSQLite:
             await self._ensure_initialized()
         loop = asyncio.get_running_loop()
         admission = self._admission
+        if admission.transaction_owner is not None:
+            admission.check_owner()
+            if self._closed or self._closing or admission.closing:
+                raise NanaSQLiteClosedError("Database is closing or closed")
+            # BEGIN drained all accepted jobs. The owner submits at most one job at
+            # a time, so even a rollback is within the bound without re-admission.
+            return await admission.run_owned(loop.run_in_executor(self._executor, func, *args))
         semaphore = admission.semaphore
         if semaphore is not None:
             if self._admission_timeout is None:
@@ -465,6 +512,8 @@ class AsyncNanaSQLite:
         try:
             if self._closed or self._closing or admission.closing:
                 raise NanaSQLiteClosedError("Database is closing or closed")
+            # A transaction may have started while we waited for a slot.
+            admission.check_owner()
             future = loop.run_in_executor(self._executor, func, *args)
         except BaseException:
             if semaphore is not None:
@@ -497,10 +546,30 @@ class AsyncNanaSQLite:
                 return
             after = page[-1][0]
             for item in page:
+                self._admission.check_owner()
                 yield item
             if len(page) < batch_size:
                 return
             del item, page  # Release the consumed page before the next executor call.
+
+    async def aiter_keys(self, batch_size: int = 1000, *, after_key: str | None = None) -> AsyncIterator[str]:
+        """Read persisted keys one page at a time, strictly after after_key.
+
+        保存済みキーを昇順で分割取得し、ページを返す前に接続を解放します。
+        Later pages may see new commits. Values are never decoded.
+        """
+        NanaSQLite._validate_key_page(batch_size, after_key)
+        await self._ensure_initialized()
+        await self._run_in_executor(self._db._prepare_iteration)
+        while True:
+            page = await self._run_in_executor(self._db._iter_keys_page, after_key, batch_size)
+            for key in page:
+                self._admission.check_owner()
+                yield key
+            if len(page) < batch_size:
+                return
+            after_key = page[-1]
+            del page
 
     def _try_get_unbounded_cache_hit(self, key: str, default: Any = None) -> tuple[bool, Any]:
         """Return a cached unbounded value without crossing the executor boundary."""
@@ -808,32 +877,6 @@ class AsyncNanaSQLite:
         await self._ensure_initialized()
         return await self._run_in_executor(self._db.setdefault, key, default)
 
-    async def aupsert(
-        self,
-        table_name: str | None = None,
-        data: dict[str, Any] | Any | None = None,
-        *,
-        conflict_columns: list[str] | None = None,
-    ) -> None:
-        """
-        非同期でUPSERT（存在すれば更新、なければ挿入）を実行します。
-
-        Args:
-            table_name: テーブル名（またはv2互換モード時のキー）
-            data: 挿入・更新するデータ（またはv2互換モード時の値）
-            conflict_columns: 重複判定に使用するカラム名のリスト
-
-        Example:
-            >>> await db.aupsert("users", {"id": 1, "name": "Alice"})
-            >>> await db.aupsert("user:1", {"name": "Nana"})
-        """
-        await self._ensure_initialized()
-        func = functools.partial(self._db.upsert, table_name, data, conflict_columns=conflict_columns)
-        return await self._run_in_executor(func)
-
-    # Alias for consistency
-    upsert = aupsert
-
     # ==================== Async Special Methods ====================
 
     async def load_all(self) -> None:
@@ -875,6 +918,11 @@ class AsyncNanaSQLite:
         """
         await self._ensure_initialized()
         return await self._run_in_executor(self._db.is_cached, key)
+
+    async def get_cache_stats(self) -> dict[str, Any]:
+        """キャッシュ件数を取得。Return the same occupancy counts as NanaSQLite.get_cache_stats()."""
+        await self._ensure_initialized()
+        return await self._run_in_executor(self._db.get_cache_stats)
 
     async def batch_update(self, mapping: dict[str, Any]) -> None:
         """
@@ -1030,6 +1078,24 @@ class AsyncNanaSQLite:
         await self._ensure_initialized()
         read = functools.partial(self._db.batch_contains_snapshot, chunk_size=chunk_size)
         return await self._run_in_executor(read, keys)
+
+    async def acount_present(self, keys: list[str], *, chunk_size: int = _BATCH_GET_CHUNK_SIZE) -> int:
+        """Count distinct present keys at one snapshot without decoding values.
+
+        1 時点で存在する入力キーの種類数を、デコードなしで数えます。
+        """
+        keys = list.copy(keys) if isinstance(keys, list) else keys
+        await self._ensure_initialized()
+        read = functools.partial(self._db.count_present, chunk_size=chunk_size)
+        return await self._run_in_executor(read, keys)
+
+    async def aput_if_absent(self, key: str, value: Any) -> bool:
+        """Insert only if absent. Cancellation after submission cannot undo a write.
+
+        キーが未登録なら保存します。投入後のキャンセルで書き込みは取り消せません。
+        """
+        await self._ensure_initialized()
+        return await self._run_in_executor(self._db.put_if_absent, key, value)
 
     # ==================== Async Pydantic Support ====================
 
@@ -1205,10 +1271,28 @@ class AsyncNanaSQLite:
             functools.partial(self._db.create_json_index, path, order_by_key=order_by_key, include_type=include_type)
         )
 
-    async def find_by(self, path: str, value: str | int | float | None, *, limit: int = 100) -> list[str]:
-        """Find keys by scalar JSON value in committed rows."""
+    async def find_by(
+        self, path: str, value: str | int | float | None, *, limit: int = 100, after_key: str | None = None
+    ) -> list[str]:
+        """Find matching keys in ascending order after an optional exclusive boundary.
+
+        JSON のスカラー値で絞り込み、指定キーより後のキーを昇順で返します。
+        """
         await self._ensure_initialized()
-        return await self._run_in_executor(functools.partial(self._db.find_by, path, value, limit=limit))
+        run = functools.partial(self._db.find_by, path, value, limit=limit, after_key=after_key)
+        return await self._run_in_executor(run)
+
+    async def find_items_by(
+        self, path: str, value: str | int | float | None, *, limit: int = 100, after_key: str | None = None
+    ) -> list[tuple[str, Any]]:
+        """Filter and read one ordered page of plaintext JSON in a single worker.
+
+        平文 JSON の絞り込みと文書取得を 1 回の SELECT で行います。
+        Each page sees its own snapshot. Resume strictly after the last key.
+        """
+        await self._ensure_initialized()
+        run = functools.partial(self._db.find_items_by, path, value, limit=limit, after_key=after_key)
+        return await self._run_in_executor(run)
 
     async def query(
         self,
@@ -1507,6 +1591,8 @@ class AsyncNanaSQLite:
     async def begin_transaction(self) -> None:
         """
         非同期でトランザクションを開始
+        開始したタスクだけが、この接続の親子テーブルを利用できます。
+        Reserve all tables on this connection for the current task.
 
         Example:
             >>> await db.begin_transaction()
@@ -1518,27 +1604,75 @@ class AsyncNanaSQLite:
             ...     await db.rollback()
         """
         await self._ensure_initialized()
-        await self._run_in_executor(self._db.begin_transaction)
+        admission = self._admission
+        if admission.transaction_owner is not None:
+            raise NanaSQLiteTransactionError("Transaction already in progress")
+        admission.transaction_owner = asyncio.current_task()
+        started = False
+
+        def begin() -> None:
+            nonlocal started
+            self._db.begin_transaction()
+            started = True
+
+        try:
+            # Reserve first. Already accepted work must finish outside our transaction.
+            if admission.active:
+                # wait() leaves existing workers untouched on cancellation or timeout.
+                _, pending = await asyncio.wait(tuple(admission.active), timeout=self._admission_timeout)
+                if pending:
+                    raise asyncio.TimeoutError("Timed out waiting for pending work before BEGIN")
+            await self._run_in_executor(begin)
+        except BaseException:
+            if started:
+                # __aexit__ is not called when cancellation interrupts __aenter__.
+                await self.rollback()
+            else:
+                admission.transaction_owner = None
+            raise
+
+    async def _finish_transaction(self, *, commit: bool) -> None:
+        # A manual BEGIN can outlive its task. Permit explicit recovery only on
+        # the opening wrapper, only after that task (and its worker) has finished.
+        owner = self._admission.transaction_owner
+        if not commit and owner is not None and owner.done() and self._db is not None:
+            self._db._require_transaction_owner()
+            self._admission.transaction_owner = asyncio.current_task()
+        await self._ensure_initialized()
+        db = self._db
+        db._require_transaction_owner()
+        try:
+            await self._run_in_executor(db.commit if commit else db.rollback)
+        except asyncio.CancelledError:
+            # COMMIT may have completed successfully despite cancellation.
+            if commit and db.in_transaction():
+                await self._run_in_executor(db.rollback)
+            raise
+        finally:
+            if not db.in_transaction():
+                self._admission.transaction_owner = None
 
     async def commit(self) -> None:
         """
         非同期でトランザクションをコミット
+        キャンセル時もコミット済みの場合があります。再試行前に結果を確認してください。
+        A cancelled await may still have committed. Check before retrying.
 
         Example:
             >>> await db.commit()
         """
-        await self._ensure_initialized()
-        await self._run_in_executor(self._db.commit)
+        await self._finish_transaction(commit=True)
 
     async def rollback(self) -> None:
         """
         非同期でトランザクションをロールバック
+        手動で開始したタスクが終了した場合は、開始元で別タスクから取り消せます。
+        If the owner task has exited, another task may roll back on the opening wrapper.
 
         Example:
             >>> await db.rollback()
         """
-        await self._ensure_initialized()
-        await self._run_in_executor(self._db.rollback)
+        await self._finish_transaction(commit=False)
 
     async def in_transaction(self) -> bool:
         """
@@ -1557,6 +1691,10 @@ class AsyncNanaSQLite:
     def transaction(self):
         """
         非同期トランザクションのコンテキストマネージャ
+        親子の読み書きは同じタスクで直接 await してください。別タスクには
+        NanaSQLiteTransactionError を返します。取消処理は受付期限に制限されません。
+        Await calls directly in the opening task. Other tasks get NanaSQLiteTransactionError.
+        Cleanup waits for submitted work even after cancellation and ignores admission_timeout.
 
         Example:
             >>> async with db.transaction():
@@ -1595,6 +1733,10 @@ class AsyncNanaSQLite:
     async def close(self) -> None:
         """Drain accepted work and close; caller cancellation is shielded."""
         if self._close_task is None:
+            if self._admission is not None and self._admission.transaction_owner is not None:
+                self._admission.check_owner()
+                if self._db is not None and self._db._would_close_transaction():
+                    raise NanaSQLiteTransactionError("Cannot close connection while transaction is in progress.")
             self._closing = True
             if self._owns_executor and self._admission is not None:
                 self._admission.closing = True
@@ -1640,6 +1782,7 @@ class AsyncNanaSQLite:
             self._db = None
 
         self._closed = True
+        self._table_parent = None
 
         # 子インスタンスに通知
         for child in self._child_instances:
@@ -1681,6 +1824,7 @@ class AsyncNanaSQLite:
     def _mark_parent_closed(self) -> None:
         """親インスタンスが閉じられた際に呼ばれる"""
         self._closed = True
+        self._table_parent = None
         self._db = None
         # 子がさらに子を持っている場合も再帰的に閉じる
         for child in self._child_instances:
@@ -1702,10 +1846,13 @@ class AsyncNanaSQLite:
             このプロパティは上級者向けです。
             非同期コンテキストで同期操作を行うとイベントループがブロックされる可能性があります。
             通常は非同期メソッドを使用してください。
+            取得済みの同期インスタンスを別タスクや別スレッドと共有しないでください。
+            Do not pass the raw synchronous handle to another task or thread.
 
         Returns:
             内部のNanaSQLiteインスタンス
         """
+        self._admission.check_owner()
         return self._db
 
     async def table(
@@ -1715,6 +1862,8 @@ class AsyncNanaSQLite:
         coerce: bool | EllipsisType = _UNSET,
         hooks: list[NanaHook] | None | EllipsisType = _UNSET,
         warn_duplicate_table_instance: bool | EllipsisType = _UNSET,
+        *,
+        ttl_scope: Literal["cache", "database"] | None = None,
     ) -> AsyncNanaSQLite:
         """
         非同期でサブテーブルのAsyncNanaSQLiteインスタンスを取得
@@ -1737,6 +1886,7 @@ class AsyncNanaSQLite:
 
         Args:
             table_name: 取得するサブテーブル名
+            ttl_scope: TTL の失効対象。Override the parent TTL scope for this child only.
             validator: このテーブル用の validkit-py スキーマ。
                        指定しない場合は親インスタンスのスキーマを引き継ぐ。
                        ``None`` を明示的に渡すとバリデーションなしで使用できる。
@@ -1765,6 +1915,7 @@ class AsyncNanaSQLite:
         sub_db = await self._run_in_executor(
             lambda: self._db.table(
                 table_name,
+                ttl_scope=ttl_scope,
                 validator=validator,
                 coerce=coerce,
                 hooks=hooks,
@@ -1810,7 +1961,7 @@ class AsyncNanaSQLite:
         async_sub_db._cache_strategy = self._cache_strategy
         async_sub_db._cache_size = self._cache_size
         async_sub_db._cache_ttl = self._cache_ttl
-        async_sub_db._cache_persistence_ttl = self._cache_persistence_ttl
+        async_sub_db._cache_persistence_ttl = sub_db._cache_persistence_ttl_raw
         # 暗号化関連の設定を親インスタンスから継承する
         async_sub_db._encryption_key = self._encryption_key
         async_sub_db._encryption_mode = self._encryption_mode
@@ -1831,6 +1982,7 @@ class AsyncNanaSQLite:
         async_sub_db._v2_enable_metrics = getattr(self, "_v2_enable_metrics", False)
         # 子インスタンス管理
         async_sub_db._child_instances = weakref.WeakSet()
+        async_sub_db._table_parent = self
         self._child_instances.add(async_sub_db)
 
         # Read-Only Pool は sub-instance では使用しない (シンプルさと後方互換性のため)
@@ -1921,15 +2073,17 @@ class AsyncNanaSQLite:
         await self._ensure_initialized()
         return await self._run_in_executor(self._db.get_table_schema, table_name)
 
-    async def alist_indexes(self, table_name: str | None = None) -> list[str]:
+    async def alist_indexes(self, table_name: str | None = None) -> list[dict[str, Any]]:
         """
-        非同期でテーブルのインデックス一覧を取得します。
+        非同期で明示的なインデックス一覧を取得します。
+        List explicit indexes across all tables unless a table name is supplied.
 
         Args:
-            table_name: 対象のテーブル名（Noneの場合は自身のテーブル）
+            table_name: 対象のテーブル名（Noneの場合は全テーブル）
 
         Returns:
-            インデックス名のリスト
+            name、table、sql を含む辞書のリスト。
+            A list of dictionaries containing name, table and sql.
         """
         await self._ensure_initialized()
         return await self._run_in_executor(self._db.list_indexes, table_name)
@@ -1958,11 +2112,14 @@ class AsyncNanaSQLite:
             conflict_columns: 競合判定に使用するカラム（Noneの場合はINSERT OR REPLACE）
 
         Returns:
-            挿入/更新されたROWID。キー/値ペア指定時はNone。
+            挿入・更新した行の ROWID。変更なしは 0、行 ID が参照できない表と KV 保存は None。
+            Returns the affected rowid before AFTER triggers, 0 for no change, or None for KV writes
+            and tables without an accessible rowid.
         """
         await self._ensure_initialized()
         return await self._run_in_executor(self._db.upsert, table_name, data, conflict_columns)
 
+    upsert = aupsert
     acreate_table = create_table
     acreate_index = create_index
     aquery = query
@@ -2047,6 +2204,8 @@ class AsyncNanaSQLite:
         if limit is not None:
             sql += f" LIMIT {limit}"
         if offset is not None:
+            if limit is None:
+                sql += " LIMIT -1"
             sql += f" OFFSET {offset}"
 
         # Match the synchronous query's write-back barrier before using the pool.
@@ -2057,27 +2216,16 @@ class AsyncNanaSQLite:
                 cursor = conn.cursor()
                 cursor.execute(sql, parameters)
 
-                # Column name extraction using cursor metadata (robust against AS alias parsing issues)
-                try:
-                    description = cursor.getdescription()
-                    col_names = [col_info[0] for col_info in description]
-                except apsw.ExecutionCompleteError:
-                    # Fallback for zero-row results (e.g., limit=0)
-                    if columns is None:
-                        # Get column names from table metadata
-                        p_cursor = conn.cursor()
-                        p_cursor.execute(f"PRAGMA table_info({target_table})")
-                        col_names = [row[1] for row in p_cursor]
-                    else:
-                        # Extract aliases from provided columns list
-                        col_names = NanaSQLite._extract_column_aliases(columns)
-
-                # Convert to dict list
-                return [dict(zip(col_names, row)) for row in cursor]
+                return NanaSQLite._query_rows(cursor)
         except apsw.Error as e:
             raise NanaSQLiteDatabaseError(f"Failed to execute query: {e}", original_error=e) from e
 
+    aget_cache_stats = get_cache_stats
     get = aget
+    count_present = acount_present
+    put_if_absent = aput_if_absent
+    iter_keys = aiter_keys
+    afind_items_by = find_items_by
     contains = acontains
     keys = akeys
     values = avalues
@@ -2103,7 +2251,13 @@ class _AsyncTransactionContext:
 
     async def __aexit__(self, exc_type, exc_val, exc_tb):
         if exc_type is None:
-            await self.db.commit()
+            try:
+                await self.db.commit()
+            except BaseException:
+                # A failed COMMIT (e.g. SQLITE_BUSY) can leave a live transaction.
+                if self.db._admission.transaction_owner is asyncio.current_task():
+                    await self.db.rollback()
+                raise
         else:
             await self.db.rollback()
         return False

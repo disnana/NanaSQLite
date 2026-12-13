@@ -1,6 +1,6 @@
 # Choosing a JSON backend
 
-**1.8.0rc1 (release candidate, 2026-12-13)** adds `json_backend` to both `NanaSQLite` and `AsyncNanaSQLite`. The default keeps the existing automatic selection. To keep serialization consistent across deployments, specify the same backend when opening each instance.
+**1.8.0rc2 (release candidate, 2026-12-13)** adds `json_backend` to both `NanaSQLite` and `AsyncNanaSQLite`. The default keeps the existing automatic selection. To keep serialization consistent across deployments, specify the same backend when opening each instance.
 
 | Setting | Selected backend | When to use it |
 | --- | --- | --- |
@@ -87,7 +87,7 @@ Changing the selection does not migrate or rewrite existing database files. Stan
 ### Upgrading from 1.7.1
 
 1. Record whether the current application has `orjson` installed, note its version and create a [backup](./operations.md). A dependency change can alter the selection made by `"auto"`.
-2. Open the copy with 1.8.0rc1 and check `db.json_backend`. Compare the types and values of representative records using `get_fresh()`. For supported v1 immediate-persistence settings, a [snapshot read](./snapshot_reads.md) can check several keys together.
+2. Open the copy with 1.8.0rc2 and check `db.json_backend`. Compare the types and values of representative records using `get_fresh()`. For supported v1 immediate-persistence settings, a [snapshot read](./snapshot_reads.md) can check several keys together.
 3. Write test values to the copy, close it and reopen it. If the old application will keep reading the same database, confirm it can read the new values too.
 
 ## Compare size and performance

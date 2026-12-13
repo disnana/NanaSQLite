@@ -28,6 +28,7 @@ export default defineConfig({
                 items: [
                     { text: '非同期サポート', link: '/async_guide' },
                     { text: 'トランザクション', link: '/transaction_guide' },
+                    { text: 'RC2 の使い分けと移行', link: '/rc2' },
                     { text: 'スナップショット読み取り', link: '/snapshot_reads' },
                     { text: 'JSON バックエンドの選択', link: '/json_compatibility' },
                     { text: 'バリデーション', link: '/validation_guide' },
@@ -94,6 +95,7 @@ export default defineConfig({
                         items: [
                             { text: 'Async Support', link: '/en/async_guide' },
                             { text: 'Transactions', link: '/en/transaction_guide' },
+                            { text: 'Choosing and upgrading to RC2', link: '/en/rc2' },
                             { text: 'Snapshot reads', link: '/en/snapshot_reads' },
                             { text: 'JSON backends', link: '/en/json_compatibility' },
                             { text: 'Validation', link: '/en/validation_guide' },
