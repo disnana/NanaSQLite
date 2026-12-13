@@ -49,6 +49,7 @@ from .compat import (
 )
 from .core import (
     _BATCH_GET_CHUNK_SIZE,
+    _TEMP_STORE_PRAGMAS,
     _UNSET,
     IDENTIFIER_PATTERN,
     NanaSQLite,
@@ -56,6 +57,7 @@ from .core import (
     _is_read_sql,
     _resolve_json_backend,
     _resolve_ttl_scope,
+    _validate_temp_store,
 )
 from .exceptions import (
     NanaSQLiteClosedError,
@@ -175,6 +177,7 @@ class AsyncNanaSQLite:
         v2_config: V2Config | None = None,
         *,
         json_backend: Literal["auto", "json", "orjson"] = "auto",
+        temp_store: Literal["default", "file", "memory"] | None = None,
         **kwargs: Any,
     ) -> None:
         """
@@ -188,6 +191,10 @@ class AsyncNanaSQLite:
             bulk_load: Trueの場合、初期化時に全データをメモリに読み込む
             optimize: Trueの場合、WALモードなど高速化設定を適用
             cache_size_mb: SQLiteキャッシュサイズ（MB）、デフォルト64MB
+            temp_store: Temporary storage preference ("default", "file" or "memory") for the
+                main connection and every SQL reader. None keeps readers on MEMORY and
+                uses MEMORY on the main connection only with optimize=True.
+                一時領域の指定は読取プールにも適用します。None のときプールは従来どおり MEMORY です。
             max_workers: スレッドプール内の最大ワーカー数（デフォルト: 5）
             read_pool_size: File-backed read-only SQL connections (default 0). Only fetch_one, fetch_all,
                 query and query_with_pagination use the pool outside transactions. KV reads and children do not.
@@ -209,6 +216,8 @@ class AsyncNanaSQLite:
             **kwargs: その他の設定項目のための可変引数 (allowed_sql_functions, cache_ttl 等)
         """
         self._json_backend = _resolve_json_backend(json_backend)
+        _validate_temp_store(temp_store)
+        self._temp_store = temp_store
         # Match the sync constructor before allocating the executor or deferring I/O.
         if validator is not None and not HAS_VALIDKIT:
             raise ImportError(
@@ -425,6 +434,7 @@ class AsyncNanaSQLite:
                     self._db_path,
                     table=self._table,
                     json_backend=self._json_backend,
+                    temp_store=self._temp_store,
                     bulk_load=self._bulk_load,
                     optimize=self._optimize,
                     cache_size_mb=self._cache_size_mb,
@@ -477,7 +487,8 @@ class AsyncNanaSQLite:
                 conn.execute("PRAGMA synchronous = NORMAL")
                 conn.execute("PRAGMA mmap_size = 268435456")
                 conn.execute("PRAGMA cache_size = -2000")
-                conn.execute("PRAGMA temp_store = MEMORY")
+                # Readers historically use MEMORY even with an unoptimized main handle.
+                conn.execute(_TEMP_STORE_PRAGMAS[self._temp_store or "memory"])
                 pool.put_nowait(conn)
             cleanup.pop_all()
         return pool
@@ -1958,6 +1969,7 @@ class AsyncNanaSQLite:
         async_sub_db._db_path = self._db_path
         async_sub_db._table = table_name
         async_sub_db._json_backend = sub_db.json_backend
+        async_sub_db._temp_store = self._temp_store
         async_sub_db._bulk_load = self._bulk_load
         async_sub_db._optimize = self._optimize
         async_sub_db._cache_size_mb = self._cache_size_mb

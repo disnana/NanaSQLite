@@ -96,6 +96,18 @@ def _resolve_json_backend(name: str) -> Literal["json", "orjson"]:
     return "orjson" if name == "orjson" or (name == "auto" and HAS_ORJSON) else "json"
 
 
+_TEMP_STORE_PRAGMAS = {
+    "default": "PRAGMA temp_store = DEFAULT",
+    "file": "PRAGMA temp_store = FILE",
+    "memory": "PRAGMA temp_store = MEMORY",
+}
+
+
+def _validate_temp_store(name: str | None) -> None:
+    if name is not None and (not isinstance(name, str) or name not in _TEMP_STORE_PRAGMAS):
+        raise NanaSQLiteValidationError("temp_store must be None, 'default', 'file' or 'memory'")
+
+
 def _resolve_ttl_scope(strategy: CacheType | str, scope: str | None, persistence: bool | None) -> bool:
     if scope is None:
         return bool(persistence)
@@ -484,6 +496,7 @@ class NanaSQLite(MutableMapping):
         v2_config: V2Config | None = None,
         *,
         json_backend: Literal["auto", "json", "orjson"] = "auto",
+        temp_store: Literal["default", "file", "memory"] | None = None,
         ttl_scope: Literal["cache", "database"] | None = None,
         **kwargs: Any,
     ):
@@ -498,6 +511,9 @@ class NanaSQLite(MutableMapping):
             bulk_load: Trueの場合、初期化時に全データをメモリに読み込む
             optimize: Trueの場合、WALモードなど高速化設定を適用
             cache_size_mb: SQLiteキャッシュサイズ（MB）、デフォルト64MB
+            temp_store: SQLite temporary storage preference ("default", "file" or "memory").
+                None preserves MEMORY with optimize=True and SQLite's setting otherwise.
+                一時領域の設定。実際の配置は SQLite のビルドにも依存します。
             strict_sql_validation: Trueの場合、未許可の関数等を含むクエリを拒否
             allowed_sql_functions: 追加で許可するSQL関数のリスト
             forbidden_sql_functions: 明示的に禁止するSQL関数のリスト
@@ -518,6 +534,8 @@ class NanaSQLite(MutableMapping):
             _shared_lock: 内部用：共有するロック
         """
         self._json_backend = _resolve_json_backend(json_backend)
+        _validate_temp_store(temp_store)
+        self._temp_store = temp_store
         self._json_loads = orjson.loads if self._json_backend == "orjson" else json.loads
         self._db_path: str = db_path
         # Extract parameters from kwargs for backward compatibility and internal use
@@ -812,9 +830,7 @@ class NanaSQLite(MutableMapping):
             self._lock = threading.RLock()
             self._is_connection_owner = True  # 接続の所有者
 
-            # 高速化設定（接続の所有者のみ）
-            if optimize:
-                self._apply_optimizations(cache_size_mb)
+            self._configure_new_connection()
 
         # テーブル作成
         with self._acquire_lock():
@@ -892,6 +908,13 @@ class NanaSQLite(MutableMapping):
     def _in_transaction(self, active: bool) -> None:
         self._connection_state.owner = self if active else None
 
+    def _configure_new_connection(self) -> None:
+        """Configure only newly opened handles. Changing temp_store drops existing TEMP objects."""
+        if self._optimize:
+            self._apply_optimizations(self._cache_size_mb)
+        if self._temp_store is not None or self._optimize:
+            self._connection.execute(_TEMP_STORE_PRAGMAS[self._temp_store or "memory"])
+
     def _apply_optimizations(self, cache_size_mb: int = 64) -> None:
         """
         APSWの高速化設定を適用
@@ -900,7 +923,6 @@ class NanaSQLite(MutableMapping):
         - synchronous=NORMAL: 安全性を保ちつつ高速化
         - mmap: メモリマップドI/Oで読み込み高速化
         - cache_size: SQLiteのメモリキャッシュ増加
-        - temp_store=MEMORY: 一時テーブルをメモリに
         """
         cursor = self._connection.cursor()
 
@@ -916,9 +938,6 @@ class NanaSQLite(MutableMapping):
         # キャッシュサイズ（負の値=KB単位）
         cache_kb = cache_size_mb * 1024
         cursor.execute(f"PRAGMA cache_size = -{cache_kb}")
-
-        # 一時テーブルをメモリに
-        cursor.execute("PRAGMA temp_store = MEMORY")
 
         # ページサイズ最適化（新規DBのみ効果あり）
         cursor.execute("PRAGMA page_size = 4096")
@@ -3419,8 +3438,7 @@ class NanaSQLite(MutableMapping):
                         sidecar_err,
                     )
                 self._connection = apsw.Connection(self._db_path)
-                if self._optimize:
-                    self._apply_optimizations(self._cache_size_mb)
+                self._configure_new_connection()
 
                 # PERF-D: Refresh the pre-cached stat key after restore since
                 # the database file has been replaced.
@@ -3458,8 +3476,7 @@ class NanaSQLite(MutableMapping):
                 try:
                     if live_connection_closed:
                         self._connection = apsw.Connection(self._db_path)
-                        if self._optimize:
-                            self._apply_optimizations(self._cache_size_mb)
+                        self._configure_new_connection()
                     for child in children:
                         child._connection = self._connection
                     if self._v2_mode:
@@ -5257,6 +5274,7 @@ class NanaSQLite(MutableMapping):
                 self._db_path,
                 table=table_name,
                 json_backend=self._json_backend,
+                temp_store=self._temp_store,
                 cache_strategy=strat,
                 cache_size=size,
                 cache_ttl=ttl,
