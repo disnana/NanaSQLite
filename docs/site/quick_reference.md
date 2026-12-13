@@ -1,6 +1,8 @@
 # クイックリファレンス
 
-NanaSQLite の主要な操作と設定を紹介します。[1.8.0rc1 の変更点と移行時の注意](./changelog.md)も参照してください。
+KV の新機能、SQL の戻り値、キャッシュの設定。[RC2 の使い分けと移行](./rc2)
+
+NanaSQLite の主要な操作と設定を紹介します。[1.8.0rc2 の変更点と移行時の注意](./changelog.md)も参照してください。
 
 ## クラス: NanaSQLite
 
@@ -30,7 +32,7 @@ class NanaSQLite(
 |-----------|------|---------|-------------|
 | `db_path` | `str` | *必須* | SQLite データベースファイルへのパス |
 | `table` | `str` | `"data"` | ストレージに使用するテーブル名 |
-| `json_backend` | `str` | `"auto"` | `orjson` を利用できればそれを使い、なければ標準の `json` を使います。`"json"` と `"orjson"` を指定でき、結果は [`db.json_backend`](./json_compatibility.md) で確認できます（1.8.0rc1）。 |
+| `json_backend` | `str` | `"auto"` | `orjson` を利用できればそれを使い、なければ標準の `json` を使います。`"json"` と `"orjson"` を指定でき、結果は [`db.json_backend`](./json_compatibility.md) で確認できます（1.8.0rc2）。 |
 | `cache_consistency` | `str` | `"manual"` | 即時保存で別接続の変更を検知するには [`"auto"`](./operations.md) を使用 |
 | `bulk_load` | `bool` | `False` | 初期化時に全データをメモリにロード |
 | `optimize` | `bool` | `True` | パフォーマンス最適化を適用 |
@@ -344,7 +346,7 @@ config_db["theme"] = "dark"
 | `batch_get_snapshot(keys, require_all=True)` | `await db.abatch_get_snapshot(keys, require_all=True)` | 関連するキーを同時点で取得し、欠損時は `KeyError` を送出 |
 | `batch_contains_snapshot(keys)` | `await db.abatch_contains_snapshot(keys)` | 値をデコードせず、キーごとに有無を真偽値で取得 |
 
-1.8.0rc1 の[スナップショット読み取り](./snapshot_reads.md)は v1 の即時保存が対象です。既定の `require_all=False` では欠損キーを省きます。両メソッドとも `chunk_size`（1〜900、既定 900）を指定できます。
+1.8.0rc2 の[スナップショット読み取り](./snapshot_reads.md)は v1 の即時保存が対象です。既定の `require_all=False` では欠損キーを省きます。両メソッドとも `chunk_size`（1〜900、既定 900）を指定できます。
 
 ### `batch_update(mapping: dict) -> None`
 

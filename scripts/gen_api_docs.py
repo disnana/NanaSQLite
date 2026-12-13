@@ -18,6 +18,9 @@ BATCH_READ_METHODS = (
     "abatch_contains_snapshot",
 )
 
+RC2_METHODS = ("put_if_absent", "count_present", "find_items_by", "iter_keys", "get_cache_stats")
+
+
 METHOD_GROUPS = {
     "Constructor": ["__init__"],
     "Core Methods": ["close", "table"],
@@ -45,6 +48,8 @@ METHOD_GROUPS = {
         "refresh",
         "get_fresh",
         *BATCH_READ_METHODS,
+        *RC2_METHODS,
+        *("a" + name for name in RC2_METHODS),
         "batch_update",
         "batch_update_partial",
         "batch_delete",
@@ -416,8 +421,16 @@ def generate_class_md(cls_obj, title, description="", lang="ja"):
             md += f"### `{name}`\n\n"
             prefix = "async " if inspect.iscoroutinefunction(method) or inspect.isasyncgenfunction(method) else ""
             md += f"```python\n{prefix}def {name}{clean_signature(str(sig))}\n```\n\n"
-            if name in BATCH_READ_METHODS or name == "table":
-                doc = localized_api_docs(name, lang, is_async)
+            source_name = name[1:] if is_async and name.startswith("a") and name[1:] in RC2_METHODS else name
+            if is_async and name in ("items", "values"):
+                source_name = "a" + name
+            if is_async and name in ("aupsert", "abatch_update", "abatch_update_partial", "afind_by"):
+                source_name = name[1:]
+            if source_name in (
+                *BATCH_READ_METHODS, *RC2_METHODS, "table", "alist_indexes", "list_indexes",
+                "upsert", "items", "values", "aitems", "avalues", "find_by", "batch_update", "batch_update_partial",
+            ):
+                doc = localized_api_docs(source_name, lang, is_async)
             else:
                 doc = format_docstring(method.__doc__, lang, sig)
             if doc:

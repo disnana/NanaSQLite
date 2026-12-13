@@ -26,12 +26,12 @@ Choose one command to install NanaSQLite with the validation extra.
 python -m pip install "nanasqlite[validation]"
 
 # Release candidate
-python -m pip install "nanasqlite[validation]==1.8.0rc1"
+python -m pip install "nanasqlite[validation]==1.8.0rc2"
 ```
 
 In shells such as zsh, `pip install nanasqlite[validation]` can treat the brackets as a filename pattern. Keep the quotes shown above.
 
-When you pass a non-`None` `validator`, both clients check for `validkit-py` at construction. In 1.8.0rc1, `AsyncNanaSQLite` also raises `ImportError` immediately if the package is unavailable. You can omit the extra when using `validator=None`.
+When you pass a non-`None` `validator`, both clients check for `validkit-py` at construction. In 1.8.0rc2, `AsyncNanaSQLite` also raises `ImportError` immediately if the package is unavailable. You can omit the extra when using `validator=None`.
 
 You can check whether the optional dependency is available at runtime:
 

@@ -13,7 +13,7 @@ hero:
       text: 今すぐ始める
       link: /guide
     - theme: alt
-      text: 1.8.0rc1 の変更点
+      text: 1.8.0rc2 の変更点
       link: /changelog
     - theme: alt
       text: GitHub

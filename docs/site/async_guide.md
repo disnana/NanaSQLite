@@ -1,5 +1,7 @@
 # 非同期サポート クイックガイド
 
+明示的な取引は親子とも開始したタスクで実行します。[RC2 の使い分けと移行](./rc2)
+
 ## なぜ非同期が必要なのか？
 
 従来の同期版`NanaSQLite`は、データベース操作が完了するまで処理をブロックします。これは通常のPythonアプリケーションでは問題ありませんが、以下のような非同期アプリケーションでは問題になります：
@@ -115,7 +117,7 @@ async with AsyncNanaSQLite("mydata.db") as db:
     )
 ```
 
-`asyncio.gather()` は独立したキーの読み取りに使います。1.8.0rc1 で関連するキーの読み取り時点を揃えるには `await db.abatch_get_snapshot(keys)`、存在だけを確認するには `await db.abatch_contains_snapshot(keys)` を使います。制約とキャンセル時の動作は[スナップショット読み取り](./snapshot_reads.md)を参照してください。
+`asyncio.gather()` は独立したキーの読み取りに使います。1.8.0rc2 で関連するキーの読み取り時点を揃えるには `await db.abatch_get_snapshot(keys)`、存在だけを確認するには `await db.abatch_contains_snapshot(keys)` を使います。制約とキャンセル時の動作は[スナップショット読み取り](./snapshot_reads.md)を参照してください。
 
 ## Webフレームワークでの使用
 

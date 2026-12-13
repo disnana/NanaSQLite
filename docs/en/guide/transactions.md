@@ -179,7 +179,7 @@ db["key2"] = "value2"  # Auto commit
 db["key3"] = "value3"  # Auto commit
 ```
 
-In 1.8.0rc1 [snapshot reads](../../site/en/snapshot_reads.md) manage their own short read transaction. Finish any existing transaction on the same connection before calling either method.
+In 1.8.0rc2 [snapshot reads](../../site/en/snapshot_reads.md) manage their own short read transaction. Finish any existing transaction on the same connection before calling either method.
 
 ### Transaction Mode
 
@@ -503,34 +503,26 @@ asyncio.run(main())
 
 ### Concurrency Pitfalls
 
-Even in async, you can only have one transaction per database connection.
+In 1.8.0rc2, one task owns an explicit transaction across its parent, child and nested tables. Finish it on the instance that opened it. Child `increment` and `patch` participate in that transaction. If it rolls back, all related caches are invalidated. Direct SQL `BEGIN` and raw sync handles do not provide this task ownership.
+
+Await each operation directly. A second task, including a child of `gather`, receives `NanaSQLiteTransactionError` even on a cache hit. Use separate connections for independent tasks. Inside the transaction, SQL reads see the owner's pending writes on the main connection even with `read_pool_size` set.
 
 ```python
 import asyncio
 from nanasqlite import AsyncNanaSQLite
 
 async def main():
-    async with AsyncNanaSQLite("mydata.db") as db:
-        # ❌ This can cause an error
-        async def task1():
-            async with db.transaction():
-                await db.aset("key1", "value1")
-                await asyncio.sleep(1)
-        
-        async def task2():
-            async with db.transaction():  # Might try to start transaction while task1 is running
-                await db.aset("key2", "value2")
-        
-        # Concurrent execution leads to error
-        try:
-            await asyncio.gather(task1(), task2())
-        except Exception as e:
-            print(f"Error: {e}")
+    async with AsyncNanaSQLite("shop.db", read_pool_size=2) as db:
+        orders = await db.table("orders")
+        async with db.transaction():
+            await orders.aset("order-42", {"paid": True})
+            row = await db.fetch_one("SELECT count(*) FROM orders")
+            print(row)
 
 asyncio.run(main())
 ```
 
-**Solution**: Use independent database connections for each task, or serialize transactions.
+The admission timeout also covers draining earlier work before BEGIN. Cancellation may wait for accepted work to finish. The cleanup rollback bypasses that timeout. Cancellation during commit may arrive after publication, so check before retrying. If a manual transaction owner exits without finishing, another task can roll it back on the opening instance.
 
 ---
 

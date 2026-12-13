@@ -1,6 +1,8 @@
 # Quick Reference
 
-Common NanaSQLite operations and settings. See the [1.8.0rc1 changes and upgrade notes](./changelog.md).
+New KV calls, SQL return values and cache options. [Choosing an operation and upgrading to RC2](./rc2)
+
+Common NanaSQLite operations and settings. See the [1.8.0rc2 changes and upgrade notes](./changelog.md).
 
 ## Class: NanaSQLite
 
@@ -30,7 +32,7 @@ Pass `json_backend` by keyword. The additional settings below, such as `cache_co
 |-----------|------|---------|-------------|
 | `db_path` | `str` | *Required* | Path to SQLite database file |
 | `table` | `str` | `"data"` | Table name used for storage |
-| `json_backend` | `str` | `"auto"` | Use `orjson` if importable, otherwise `json`. Choose `"json"` or `"orjson"` explicitly. Read the result with [`db.json_backend`](./json_compatibility.md) (1.8.0rc1). |
+| `json_backend` | `str` | `"auto"` | Use `orjson` if importable, otherwise `json`. Choose `"json"` or `"orjson"` explicitly. Read the result with [`db.json_backend`](./json_compatibility.md) (1.8.0rc2). |
 | `cache_consistency` | `str` | `"manual"` | Select [`"auto"`](./operations.md) to detect external changes during ordinary reads with immediate persistence |
 | `bulk_load` | `bool` | `False` | Load all data into memory at initialization |
 | `optimize` | `bool` | `True` | Apply performance optimizations |
@@ -334,7 +336,7 @@ config_db["theme"] = "dark"
 | `batch_get_snapshot(keys, require_all=True)` | `await db.abatch_get_snapshot(keys, require_all=True)` | Read related keys together and raise `KeyError` if any are missing |
 | `batch_contains_snapshot(keys)` | `await db.abatch_contains_snapshot(keys)` | Return a boolean for every distinct input key without decoding values |
 
-[Snapshot reads](./snapshot_reads.md) require v1 immediate persistence in 1.8.0rc1. By default `require_all=False` omits missing keys. Both snapshot methods accept `chunk_size` (1–900, default 900).
+[Snapshot reads](./snapshot_reads.md) require v1 immediate persistence in 1.8.0rc2. By default `require_all=False` omits missing keys. Both snapshot methods accept `chunk_size` (1–900, default 900).
 
 ### `batch_update(mapping: dict) -> None`
 

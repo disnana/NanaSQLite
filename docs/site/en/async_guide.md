@@ -1,5 +1,7 @@
 # Async Support Quick Guide
 
+One task owns an explicit transaction across parent and child tables. [Choosing an operation and upgrading to RC2](./rc2)
+
 ## Why Async?
 
 The traditional synchronous `NanaSQLite` blocks processing until database operations complete. While this is fine for regular Python applications, it becomes problematic for async applications such as:
@@ -115,7 +117,7 @@ async with AsyncNanaSQLite("mydata.db") as db:
     )
 ```
 
-Use `asyncio.gather()` for independent reads. To read related keys at one SQLite snapshot in 1.8.0rc1, use `await db.abatch_get_snapshot(keys)`. For presence alone use `await db.abatch_contains_snapshot(keys)`. See [snapshot reads](./snapshot_reads.md) for limits and cancellation behavior.
+Use `asyncio.gather()` for independent reads. To read related keys at one SQLite snapshot in 1.8.0rc2, use `await db.abatch_get_snapshot(keys)`. For presence alone use `await db.abatch_contains_snapshot(keys)`. See [snapshot reads](./snapshot_reads.md) for limits and cancellation behavior.
 
 ## Web Framework Usage
 

@@ -1,5 +1,7 @@
 # トランザクションガイド
 
+非同期の明示取引は同じタスクで操作します。他タスクの競合時は `NanaSQLiteTransactionError` になります。[RC2 の使い分けと移行](./rc2)
+
 NanaSQLiteは、SQLiteのトランザクション機能を簡単に使用できるAPIを提供しています。このガイドでは、トランザクションの基本から高度な使用方法まで解説します。
 
 ## 目次
@@ -519,34 +521,26 @@ asyncio.run(main())
 
 ### 並行処理での注意点
 
-非同期版でも、同じデータベース接続では1つのトランザクションしか実行できません。
+1.8.0rc2 では同じ接続の親・子・孫テーブルで一つの明示取引を共有します。開始したインスタンスで確定または取り消してください。子の `increment` と `patch` もこの取引に参加します。取り消すと関連する全テーブルのキャッシュを無効化します。SQL で直接実行した `BEGIN` や取得済みの同期ハンドルは、このタスク管理の対象外です。
+
+開始したタスクから各操作を直接 await してください。`gather` の子タスクを含む別タスクはキャッシュヒット時も `NanaSQLiteTransactionError` になります。独立した処理には別接続を使います。`read_pool_size` が正でも取引中の SQL 読み取りは主接続を使い、自分の書き込みが見えます。
 
 ```python
 import asyncio
 from nanasqlite import AsyncNanaSQLite
 
 async def main():
-    async with AsyncNanaSQLite("mydata.db") as db:
-        # ❌ これはエラーになる可能性がある
-        async def task1():
-            async with db.transaction():
-                await db.aset("key1", "value1")
-                await asyncio.sleep(1)
-        
-        async def task2():
-            async with db.transaction():  # task1のトランザクション中
-                await db.aset("key2", "value2")
-        
-        # 同時実行はエラーになる
-        try:
-            await asyncio.gather(task1(), task2())
-        except Exception as e:
-            print(f"エラー: {e}")
+    async with AsyncNanaSQLite("shop.db", read_pool_size=2) as db:
+        orders = await db.table("orders")
+        async with db.transaction():
+            await orders.aset("order-42", {"paid": True})
+            row = await db.fetch_one("SELECT count(*) FROM orders")
+            print(row)
 
 asyncio.run(main())
 ```
 
-**解決策**: 各タスクで独立したデータベース接続を使用する、またはトランザクションを直列化する。
+開始前に先行処理の終了を待つ時間にも `admission_timeout` が適用されます。キャンセル時は受付済みの処理を待つ場合があり、後始末の rollback にこの期限は適用されません。確定中のキャンセルは保存済みの可能性があるので再送前に確認します。手動開始したタスクが終了して取引が残った場合、開始元のインスタンスで別タスクから rollback できます。
 
 ---
 

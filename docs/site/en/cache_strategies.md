@@ -158,15 +158,11 @@ db = NanaSQLite(
 
 ## Cache Persistence TTL
 
-Set `cache_persistence_ttl=True` to trigger a write-back to the database when a TTL entry expires.
+The default `ttl_scope="cache"` behavior keeps stored values when the cache expires. With `cache_strategy="ttl"`, `ttl_scope="database"` or the legacy `cache_persistence_ttl=True` also attempts to **delete** the stored row on expiry. Do not rely on this for a persistent deadline. See [Choosing an operation and upgrading to RC2](./rc2).
 
 ```python
-db = NanaSQLite(
-    "app.db",
-    cache_strategy="ttl",
-    cache_ttl=60.0,
-    cache_persistence_ttl=True,  # Sync to DB on TTL expiration
-)
+with NanaSQLite("app.db", cache_strategy="ttl", cache_ttl=60, ttl_scope="cache") as db:
+    print(db.get_cache_stats())
 ```
 
 ## Cache Management Methods
@@ -205,7 +201,7 @@ results = db.batch_get(["k1", "k2", "k3"])
 db.batch_delete(["k1", "k2"])
 ```
 
-In 1.8.0rc1, [snapshot reads](./snapshot_reads.md) leave both cached values and cached absences untouched. Use `get_fresh()` or `refresh()` to update the cache after an external write.
+In 1.8.0rc2, [snapshot reads](./snapshot_reads.md) leave both cached values and cached absences untouched. Use `get_fresh()` or `refresh()` to update the cache after an external write.
 
 ## Cache Usage with Async
 

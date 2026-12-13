@@ -53,6 +53,14 @@ The **default behavior**. Data is cached in memory indefinitely once accessed.
 ### 3. TTL Cache (`CacheType.TTL`)
 **Introduced in v1.3.1**. Set an expiration time for data. `cache_persistence_ttl=True` enables automatic deletion from the DB.
 
+### Indexed partial imports in 1.8.0rc2
+
+When skipping invalid records is acceptable, `batch_update_partial` returns rejected keys and reasons. For a single built-in `UniqueHook("email", use_index=True)` on immediate V1, the library reuses the set of occupied string values within a fresh-key batch. Custom hooks, replacements and mixed types use the general path. The additional set needs space proportional to distinct field values.
+
+On Linux x86_64, CPython 3.12.14, APSW 3.54.1.0, WAL/FULL, standard JSON and LRU 16, we started with 500 rows and measured one import including initial index construction and commit. In eight alternating pairs after warm-up, median times for 128 new rows were about 28 times shorter than RC1 for clean input and 24 times shorter with 32 rejections. A single row saw no consistent gain. The test checks rejection order and contents after reopening. These measurements cover this workload only.
+
+Run `python scripts/benchmark_partial_unique.py RC1_ROOT src` from a source checkout with `lru-dict` installed. Use a separate directory containing the unpacked RC1 wheel as `RC1_ROOT`.
+
 ### LRU and JSON performance in 1.8.0rc1
 
 The `[speed]` extra installs `orjson`, `lru-dict` and `nanalib`. When you select `CacheType.LRU`, NanaSQLite uses `lru-dict` if available and otherwise uses `OrderedDict`. Measure cache hits and misses separately.

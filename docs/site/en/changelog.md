@@ -4,6 +4,36 @@ outline: [2, 3]
 
 # Changelog
 
+### [1.8.0rc2] - 2026-12-13
+
+**Release candidate.** Back up databases from 1.7.1 or RC1. Use `python -m pip install "nanasqlite==1.8.0rc2"` in a separate environment. See [examples and upgrade checks](/en/rc2.md).
+
+#### Features and options
+
+| Task | Sync / async | Behavior |
+| --- | --- | --- |
+| Insert once | `put_if_absent` / `aput_if_absent` | True only on insertion. Stored nulls are preserved. |
+| Count matching inputs | `count_present` / `acount_present` | `chunk_size=900`. Distinct input keys in one snapshot, without value decoding. |
+| Read matching documents | `find_items_by` / `afind_items_by` | `limit=100`. Fetch key/value pairs in one plaintext JSON query. `find_by` also supports `after_key`. |
+| Scan keys | `iter_keys` / `aiter_keys` | `batch_size=1000`. Resume after `after_key`. Changes can appear between pages. |
+| Inspect the cache | `get_cache_stats` / `aget_cache_stats` | Current positive and negative counts, capacity and TTL settings. |
+| Set expiry scope | `ttl_scope` | TTL only. Defaults to cache-only behavior. `"database"` attempts row deletion. Conflicting legacy `cache_persistence_ttl` flags are rejected. |
+
+The first three operations require idle, immediate V1 connections without TTL, hooks or validators. The async client also accepts the synchronous names.
+
+#### Persistence and consistency
+
+- Expiring a cached miss or receiving a late expiry callback could delete a newer row. Added checks for stale entries, empty eviction sets and expired bookkeeping. Other connection activity can prevent deletion. Use an explicit deadline column for strict expiry.
+- V2 `batch_update` prepares every value before staging the batch. Disk commits may span chunks. Setting `memory_first=True` only on a child of a V1 parent now fails at creation. Fixed refresh and reconnected descendants and their caches on restore.
+- Child `increment` and `patch` no longer roll back the outer transaction. Rollback invalidates caches across tables. `batch_delete` publishes cache changes after commit.
+- Await operations from the task that opened an explicit async transaction. Competing tasks receive `NanaSQLiteTransactionError`. Reads inside a transaction stay on the main connection even with a read pool. Cancellation cleanup bypasses the admission timeout. Check the result if cancelled during commit.
+
+#### Results, performance and compatibility
+
+- Fixed generated-column reads and exports, offset-only queries and the updated row ID from SQL `upsert`. Corrected the `alist_indexes` dictionary reference. Imports reject rows with inconsistent column sets before writing. Snapshot reads preserve requested spellings even on NOCASE tables.
+- `items` and `values` now apply `after_read`. `to_dict` and `copy` retain raw values. Clearing the table invalidates the uniqueness index. Qualifying V1 insert-only partial imports with a single indexed built-in `UniqueHook` avoid repeated table scans.
+- The existing JSON backend choices and stored format remain available. Upgrading cannot reconstruct previously lost values. Reopen a copy and check keys and values against the original data.
+
 ### [1.8.0rc1] - 2026-12-13
 
 **Release candidate.** To test it separately from the stable version, run `python -m pip install "nanasqlite==1.8.0rc1"` in a fresh virtual environment.
