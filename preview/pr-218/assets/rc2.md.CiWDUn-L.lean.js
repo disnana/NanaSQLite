@@ -1,0 +1,1 @@
+import{_ as i,o as a,c as t,a0 as n}from"./chunks/framework.lCUGgORt.js";const o=JSON.parse('{"title":"1.8.0rc2 の使い分けと移行","description":"","frontmatter":{},"headers":[],"relativePath":"rc2.md","filePath":"rc2.md"}'),h={name:"rc2.md"};function e(k,s,l,p,d,E){return a(),t("div",null,[...s[0]||(s[0]=[n("",14)])])}const c=i(h,[["render",e]]);export{o as __pageData,c as default};
