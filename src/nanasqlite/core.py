@@ -1415,6 +1415,11 @@ class NanaSQLite(MutableMapping):
         else:
             self._v2_engine.kvs_set(self._safe_table, key, value, publish=self._update_cache)
 
+    def _stage_prepared_batch(self, params: list[tuple[str, str | bytes]], values: dict[str, Any]) -> None:
+        # Match the single-write lock order when TTL eviction can issue SQL.
+        with self._acquire_lock() if self._cache_persistence_ttl_raw else nullcontext():
+            self._v2_engine.kvs_set_prepared(self._safe_table, params, values, publish=self._update_cache)
+
     def _stage_cached_delete(self, key: str) -> None:
         if self._cache_persistence_ttl_raw:
             with self._acquire_lock():
@@ -2489,9 +2494,10 @@ class NanaSQLite(MutableMapping):
         """
         一括書き込み（トランザクション + executemany使用で超高速）
 
-        大量のデータを一度に書き込む場合、通常のupdateより10-100倍高速。
-        v1.0.3rc5でexecutemanyによる最適化を追加。
-        v1.3.4b2より、validkit バリデーター設定時は全値を事前に検証する。
+        V1 は全件を準備し、一つのトランザクションで保存します。
+        V2 は全件の変換成功後に一括で書き戻しキューへ渡します。ディスクへの
+        反映は別処理で、複数チャンクの確定や失敗があり得ます。
+        個別に不正な値を除外する場合は batch_update_partial() を使ってください。
 
         Args:
             mapping: 書き込むキーと値のdict
@@ -2531,8 +2537,10 @@ class NanaSQLite(MutableMapping):
                 if processed_mapping is not None:
                     mapping = processed_mapping
             self._validate_batch_hooks(mapping)
-            for key, value in mapping.items():
-                self._stage_cached_set(key, value)
+            # Serialization can fail on the very last item. Do not expose an
+            # earlier prefix to cache readers, automatic flushes or shutdown.
+            prepared = [(key, self._serialize(value)) for key, value in mapping.items()]
+            self._stage_prepared_batch(prepared, mapping)
             self._notify_batch_write_success(mapping, old_values)
             return
 
@@ -2641,8 +2649,7 @@ class NanaSQLite(MutableMapping):
         # v2 Architecture: Route to background staging buffer instead of blocking DB write
         if self._v2_mode and self._v2_engine:
             old_values = self._batch_old_values(iter(accepted_values))
-            for key, value in accepted_values.items():
-                self._stage_cached_set(key, value)
+            self._stage_prepared_batch(params, accepted_values)
             self._notify_batch_write_success(accepted_values, old_values)
             return failed
 

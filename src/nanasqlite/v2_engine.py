@@ -303,15 +303,34 @@ class V2Engine:
 
         with self._staging_lock:
             self._check_running()
-            if self._flushing_buffer or self.dlq:
-                self._supersede_failed_write((table_name, key))
-            if not self._staging_buffer:
-                self._staging_since = time.monotonic()
-            self._staging_buffer[(table_name, key)] = {"action": "set", "value": serialized_value}
-            self._staging_changes += 1
-            # Publish the local cache in staging order. User hooks run later.
+            self._stage_encoded(table_name, key, serialized_value)
             if publish is not None:
                 publish(key, value)
+
+        if self._flush_on_write:
+            self._check_auto_flush()
+
+    def _stage_encoded(self, table_name: str, key: str, encoded: str | bytes) -> None:
+        """Called under the staging lock for both single and bulk writes."""
+        if self._flushing_buffer or self.dlq:
+            self._supersede_failed_write((table_name, key))
+        if not self._staging_buffer:
+            self._staging_since = time.monotonic()
+        self._staging_buffer[(table_name, key)] = {"action": "set", "value": encoded}
+        self._staging_changes += 1
+
+    def kvs_set_prepared(
+        self, table_name: str, params: list[tuple[str, str | bytes]], values: dict[str, Any],
+        *, publish: Callable[[str, Any], None] | None = None,
+    ) -> None:
+        """Stage a fully serialized batch before permitting a flush to take it."""
+        _validate_table_name(table_name)
+        with self._staging_lock:
+            self._check_running()
+            for key, encoded in params:
+                self._stage_encoded(table_name, key, encoded)
+                if publish is not None:
+                    publish(key, values[key])
 
         if self._flush_on_write:
             self._check_auto_flush()
