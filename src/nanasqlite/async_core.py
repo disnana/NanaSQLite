@@ -29,6 +29,7 @@ import logging
 import math
 import queue
 import weakref
+from collections import OrderedDict
 from collections.abc import AsyncIterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager, suppress
@@ -73,7 +74,8 @@ class _Admission:
 
     def __init__(self, limit: int | None) -> None:
         self.limit = limit
-        self.semaphore = asyncio.Semaphore(limit) if limit is not None else None
+        self._reserved = 0
+        self._queue: OrderedDict[asyncio.Future[bool], float | None] = OrderedDict()
         self.waiting = 0
         self.admitted = 0
         self.timed_out = 0
@@ -85,31 +87,58 @@ class _Admission:
         self.restore_done: asyncio.Future | None = None
         self.pool_failed = False
 
-    async def acquire(self, timeout: float | None) -> None:
-        semaphore = self.semaphore
-        if semaphore is None:
-            return
-        # An uncontended acquire does not suspend. wait_for(..., 0) would
-        # cancel even this successful path before the coroutine could start.
-        if not semaphore.locked():
-            await semaphore.acquire()
-            return
+    @staticmethod
+    def _expire(ticket: asyncio.Future[bool]) -> None:
+        if not ticket.done():
+            ticket.set_result(False)
+
+    async def _wait_for_slot(self, timeout: float | None) -> bool:
+        # A single loop-owned future avoids a separate wait_for(acquire()) task.
+        # On older Python versions that task could absorb caller cancellation.
+        loop = asyncio.get_running_loop()
+        ticket: asyncio.Future[bool] = loop.create_future()
+        deadline = loop.time() + timeout if timeout is not None else None
+        timer = loop.call_at(deadline, self._expire, ticket) if deadline is not None else None
+        self._queue[ticket] = deadline
         self.waiting += 1
         try:
-            if timeout is None:
-                await semaphore.acquire()
-            elif timeout == 0:
-                raise asyncio.TimeoutError("No admission slot available")
-            else:
-                await asyncio.wait_for(semaphore.acquire(), timeout)
-        except asyncio.TimeoutError:
-            self.timed_out += 1
-            raise
+            return await ticket
         except asyncio.CancelledError:
             self.cancelled_waiting += 1
+            # Cancellation after a direct grant but before task resumption must
+            # transfer that reservation, even when this was the last waiter.
+            if ticket.done() and not ticket.cancelled() and ticket.result():
+                self.release()
             raise
         finally:
             self.waiting -= 1
+            self._queue.pop(ticket, None)
+            if timer is not None:
+                timer.cancel()
+
+    async def acquire(self, timeout: float | None) -> None:
+        if self.limit is None:
+            return
+        if self._reserved < self.limit:
+            self._reserved += 1
+        elif timeout == 0 or not await self._wait_for_slot(timeout):
+            self.timed_out += 1
+            raise asyncio.TimeoutError("No admission slot available")
+
+    def release(self) -> None:
+        if self.limit is None:
+            return
+        while self._queue:
+            ticket, deadline = self._queue.popitem(last=False)
+            if ticket.done():
+                continue
+            if deadline is not None and ticket.get_loop().time() >= deadline:
+                ticket.set_result(False)
+                continue
+            # Keep the slot reserved until this waiter submits work or cancels.
+            ticket.set_result(True)
+            return
+        self._reserved -= 1
 
     def check_owner(self) -> None:
         if self.restore_done is not None:
@@ -148,8 +177,7 @@ class _Admission:
 
     def completed(self, future: asyncio.Future) -> None:
         self.active.discard(future)
-        if self.semaphore is not None:
-            self.semaphore.release()
+        self.release()
         # A cancelled caller cannot observe the worker's eventual exception.
         if not future.cancelled():
             future.exception()
@@ -586,8 +614,7 @@ class AsyncNanaSQLite:
             # BEGIN drained all accepted jobs. The owner submits at most one job at
             # a time, so even a rollback is within the bound without re-admission.
             return await admission.run_owned(loop.run_in_executor(self._executor, func, *args))
-        semaphore = admission.semaphore
-        if semaphore is not None:
+        if admission.limit is not None:
             await admission.acquire(self._admission_timeout)
         try:
             if self._closed or self._closing or admission.closing:
@@ -596,8 +623,7 @@ class AsyncNanaSQLite:
             admission.check_owner()
             future = loop.run_in_executor(self._executor, func, *args)
         except BaseException:
-            if semaphore is not None:
-                semaphore.release()
+            admission.release()
             raise
         admission.admitted += 1
         admission.active.add(future)
