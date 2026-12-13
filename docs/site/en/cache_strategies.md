@@ -79,7 +79,7 @@ val = db.get_fresh("key1")  # Bypass cache, read directly from DB
 When the `lru-dict` package is installed, a C-extension-based fast LRU is automatically used.
 
 ```bash
-pip install nanasqlite[speed]  # Installs lru-dict + orjson
+pip install "nanasqlite[speed]"  # orjson + lru-dict + nanalib
 ```
 
 Speed comparison:

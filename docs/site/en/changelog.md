@@ -6,9 +6,12 @@ outline: [2, 3]
 
 ### [1.8.0.dev0] - Unreleased
 
+- Added the keyword-only `json_backend` option to both constructors. The default `"auto"` preserves automatic selection of `orjson` when available and standard `json` otherwise. Select `"json"` or `"orjson"` explicitly to require a backend. Unavailable `"orjson"` raises `ImportError` and invalid settings raise `NanaSQLiteValidationError`.
+- The read-only `db.json_backend` reports the selected backend. Child tables inherit it through `table()`. Changing backends does not rewrite existing files. See [choosing a JSON backend](/en/json_compatibility.md) for type conversions and performance checks.
+- The `[speed]`, `[dev]` and `[all]` extras still include `orjson`. Check your version against these advisories and retest compatibility when updating to a patched version. [PYSEC-2026-4403](https://osv.dev/vulnerability/PYSEC-2026-4403) · [PYSEC-2026-4404](https://osv.dev/vulnerability/PYSEC-2026-4404) · [PYSEC-2026-4405](https://osv.dev/vulnerability/PYSEC-2026-4405) · [PYSEC-2026-4406](https://osv.dev/vulnerability/PYSEC-2026-4406)
 - Added `batch_get_snapshot()` and its async counterpart `abatch_get_snapshot()`. All keys share the snapshot established by the first read. By default, existing keys appear once and stored `null` values are distinguishable from absent keys. With `require_all=True`, the first missing key in input order raises `KeyError`.
 - Added `batch_contains_snapshot()` and `abatch_contains_snapshot()` to check each key without decoding values. Both snapshot operations accept `chunk_size` (default 900) to limit keys per query. All queries in one call share the same snapshot.
-- The new methods bypass the cache and leave it unchanged. Existing `batch_get()` behavior and defaults are unchanged. Snapshot reads require v1 immediate persistence and reject active transactions, cursors holding a read transaction, v2, `memory_first`, TTL and hooks. See [when to use snapshot reads](/en/snapshot_reads.md).
+- The new methods bypass the cache and leave it unchanged. The existing `batch_get()` continues to use the cache. Snapshot reads require v1 immediate persistence and reject active transactions, cursors holding a read transaction, v2, `memory_first`, TTL and hooks. See [when to use snapshot reads](/en/snapshot_reads.md).
 - Both async snapshot methods copy the input list when the coroutine starts running. Later changes to the list while waiting for admission cannot alter the requested keys.
 - Fixed an `AttributeError` during change detection with `cache_consistency="auto"` on APSW 3.40.
 

@@ -99,7 +99,7 @@ with NanaSQLite("tutorial.db") as db:
     db["dict"] = {"nested": {"deeply": {"value": 123}}}
 ```
 
-**注意:** NanaSQLiteは複雑なPythonオブジェクトを自動的にJSONにシリアライズします。
+**注意:** 1.8.0.dev0 では `json_backend="json"` で標準の `json` を選べます。その場合は `datetime` などを保存前に変換してください。既定の `"auto"` は `orjson` があればそれを使います。詳細は [JSON バックエンドの選択](../../site/json_compatibility.md)を参照してください。
 
 ## レッスン3: 辞書操作
 

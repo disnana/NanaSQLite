@@ -53,11 +53,15 @@ NanaSQLiteはデフォルトで `optimize=True` 設定時に **WALモード** �
 ### 3. TTLキャッシュ (`CacheType.TTL`)
 **v1.3.1で導入**。データの有効期限を設定し、古いデータを自動的に無効化します。`cache_persistence_ttl=True` でDBからも自動削除可能です。
 
-### ⚡ 高速化オプション: `orjson` + `lru-dict`
-JSON のシリアライズ（orjson）とキャッシュ操作（lru-dict）を高速化します。
+### 1.8.0.dev0 の LRU と JSON の性能
+
+`[speed]` で `orjson`、`lru-dict`、`nanalib` が入ります。`CacheType.LRU` の指定時は `lru-dict` があればそれを使い、なければ `OrderedDict` を使います。キャッシュのヒット時とミス時を分けて測定してください。
+
 ```bash
 pip install "nanasqlite[speed]"
 ```
+
+既定の `json_backend="auto"` では、`orjson` があればそれを使い、なければ標準の `json` を使います。比較する場合は両者を明示的に切り替え、`db.json_backend` を記録し、実データで読み書きの時間と保存サイズを再測定してください。型変換の例とセキュリティ勧告は [JSON バックエンドの選択](../../site/json_compatibility.md)にあります。
 
 ### ⚡ ロード方法
 1.  **bulk_load=True (初期化時)**: 起動時に全データをメモリに読み込みます。

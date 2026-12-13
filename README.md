@@ -34,16 +34,16 @@ and opt-in automatic cache consistency. [English guide](docs/site/en/operations.
 pip install nanasqlite
 ```
 
-Optional installation extras:
+The commands using `nanasqlite` install the published version. To try 1.8.0.dev0, run `python -m pip install .` from this source tree.
 
 ```bash
-# Performance boosters (orjson + lru-dict)
+# Optional dependencies (orjson, lru-dict, nanalib)
 pip install "nanasqlite[speed]"
 
 # Enable encryption features (AES-GCM/ChaCha20/Fernet)
 pip install "nanasqlite[encryption]"
 
-# Install all optional runtime features
+# orjson, LRU, encryption, validation, Pydantic and RE2
 pip install "nanasqlite[all]"
 
 # Development tools (pytest, ruff, mypy, tox, etc.)
@@ -53,6 +53,17 @@ pip install -e ".[dev]"
 uv sync --group spec
 tox -e spec
 ```
+
+**Choose a JSON backend in 1.8.0.dev0 (unreleased).** Both sync and async constructors keep `json_backend="auto"` by default. This selects `orjson` when importable, otherwise standard `json`. Set `"json"` to use the standard library or `"orjson"` to require the optional package.
+
+```python
+from nanasqlite import NanaSQLite
+
+with NanaSQLite(":memory:", json_backend="json") as db:
+    assert db.json_backend == "json"
+```
+
+The `[speed]`, `[dev]` and `[all]` extras include `orjson`. Check [the advisories and compatibility guide](docs/site/en/json_compatibility.md) against your installed version and retest after updates.
 
 ### ⚡ Quick Start
 
@@ -311,16 +322,16 @@ db.sql_insert("users", {"name": "Alice", "age": 25})
 pip install nanasqlite
 ```
 
-オプション機能付きのインストール:
+パッケージ名 `nanasqlite` を指定すると公開版が入ります。1.8.0.dev0 を試すには、このソースツリーのルートで `python -m pip install .` を実行します。
 
 ```bash
-# 高速化オプション（orjson + lru-dict）
+# 高速化オプション（orjson、lru-dict、nanalib）
 pip install "nanasqlite[speed]"
 
 # 暗号化機能（AES-GCM/ChaCha20/Fernet）
 pip install "nanasqlite[encryption]"
 
-# すべてのランタイム用オプションを一括インストール
+# orjson・LRU・暗号化・検証・Pydantic・RE2 を一括インストール
 pip install "nanasqlite[all]"
 
 # 開発用ツール（pytest, ruff, mypy, tox等）
@@ -330,6 +341,17 @@ pip install -e ".[dev]"
 uv sync --group spec
 tox -e spec
 ```
+
+**1.8.0.dev0（未リリース）の JSON バックエンド選択**　同期・非同期とも既定の `json_backend="auto"` は `orjson` をインポートできればそれを使い、なければ標準の `json` を使います。標準に固定するには `"json"`、`orjson` を必須にするには `"orjson"` を指定します。
+
+```python
+from nanasqlite import NanaSQLite
+
+with NanaSQLite(":memory:", json_backend="json") as db:
+    assert db.json_backend == "json"
+```
+
+`[speed]`・`[dev]`・`[all]` は引き続き `orjson` を含みます。[セキュリティ勧告と互換性ガイド](docs/site/json_compatibility.md)で利用中の版を確認し、更新時には再検証してください。
 
 ### ⚡ クイックスタート
 

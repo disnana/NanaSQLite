@@ -5,7 +5,7 @@ NanaSQLiteクラスの同期メソッド一覧です。
 ## NanaSQLite
 
 ```python
-class NanaSQLite(db_path: str, table: str = 'data', bulk_load: bool = False, optimize: bool = True, cache_size_mb: int = 64, strict_sql_validation: bool = True, validator: Any | None = None, coerce: bool = False, v2_mode: bool = False, v2_config: V2Config | None = None, **kwargs: Any)
+class NanaSQLite(db_path: str, table: str = 'data', bulk_load: bool = False, optimize: bool = True, cache_size_mb: int = 64, strict_sql_validation: bool = True, validator: Any | None = None, coerce: bool = False, v2_mode: bool = False, v2_config: V2Config | None = None, *, json_backend: Literal['auto', 'json', 'orjson'] = 'auto', **kwargs: Any)
 ```
 
 (APSW SQLiteをバックエンドとした、セキュリティ・接続管理強化版の辞書型ラッパー (v1.2.0))
@@ -27,12 +27,23 @@ v1.2.0では、動的SQLのバリデーション強化、ReDoS対策、および
 | `coerce` | `bool` | ``True`` の場合、validkit-py の自動変換（コアース）機能を有効にする。 |
 | `v2_mode` | `bool` | True の場合、新アーキテクチャ（バックグラウンド非同期書き込み）を有効化 |
 | `v2_config` | `V2Config | None` |  |
+| `json_backend` | `Literal['auto', 'json', 'orjson']` | 既定の `"auto"` は `orjson` を優先し、利用できないときは標準の `json` を使います。`"json"` と `"orjson"` を明示できます。 |
 
 
 
 ---
 
 ## コンストラクタ
+
+### `json_backend`
+
+```python
+db.json_backend
+```
+
+**読み取り専用（1.8.0.dev0）**。選択された `"json"` または `"orjson"` を返します。`table()` で作った子テーブルも親の選択を継承します。`HAS_ORJSON` はインポート可否だけを示します。作成時に指定した `"orjson"` を利用できない場合は `ImportError`、無効な指定なら `NanaSQLiteValidationError` が発生します。標準の `json` の使用例とセキュリティ勧告は [JSON バックエンドの選択](/json_compatibility.md)を参照してください。
+
+---
 
 ## コアメソッド
 

@@ -5,7 +5,7 @@ AsyncNanaSQLiteクラスの非同期メソッド一覧です。
 ## AsyncNanaSQLite
 
 ```python
-class AsyncNanaSQLite(db_path: str, table: str = 'data', bulk_load: bool = False, optimize: bool = True, cache_size_mb: int = 64, max_workers: int = 5, strict_sql_validation: bool = True, validator: Any | None = None, coerce: bool = False, v2_mode: bool = False, v2_config: V2Config | None = None, **kwargs: Any) -> None
+class AsyncNanaSQLite(db_path: str, table: str = 'data', bulk_load: bool = False, optimize: bool = True, cache_size_mb: int = 64, max_workers: int = 5, strict_sql_validation: bool = True, validator: Any | None = None, coerce: bool = False, v2_mode: bool = False, v2_config: V2Config | None = None, *, json_backend: Literal['auto', 'json', 'orjson'] = 'auto', **kwargs: Any) -> None
 ```
 
 (最適化されたスレッドプールを使用するNanaSQLiteの非同期ラッパー)
@@ -31,6 +31,7 @@ class AsyncNanaSQLite(db_path: str, table: str = 'data', bulk_load: bool = False
 | `coerce` | `bool` |  |
 | `v2_mode` | `bool` | Trueの場合、新しいV2エンジンの試験的機能を使用する |
 | `v2_config` | `V2Config | None` | V2エンジンの構成オブジェクト **kwargs: その他の設定項目のための可変引数 (allowed_sql_functions, cache_ttl 等) |
+| `json_backend` | `Literal['auto', 'json', 'orjson']` | 既定の `"auto"` は `orjson` を優先し、利用できないときは標準の `json` を使います。`"json"` と `"orjson"` を明示できます。 |
 
 ::: tip 使用例
 ```python
@@ -53,6 +54,16 @@ class AsyncNanaSQLite(db_path: str, table: str = 'data', bulk_load: bool = False
 ---
 
 ## コンストラクタ
+
+### `json_backend`
+
+```python
+db.json_backend
+```
+
+**読み取り専用（1.8.0.dev0）**。選択された `"json"` または `"orjson"` を返します。`table()` で作った子テーブルも親の選択を継承します。`HAS_ORJSON` はインポート可否だけを示します。作成時に指定した `"orjson"` を利用できない場合は `ImportError`、無効な指定なら `NanaSQLiteValidationError` が発生します。標準の `json` の使用例とセキュリティ勧告は [JSON バックエンドの選択](/json_compatibility.md)を参照してください。
+
+---
 
 ## コアメソッド
 

@@ -18,7 +18,7 @@ outline: false
 # 基本インストール
 pip install nanasqlite
 
-# 推奨：高速化オプション付き（Zsh等のシェルではクォート推奨）
+# orjson や lru-dict を含む追加パッケージ
 pip install "nanasqlite[speed]"
 ```
 
@@ -126,7 +126,7 @@ with NanaSQLite("tutorial.db") as db:
 ```
 
 ::: warning 注意
-NanaSQLiteは複雑なPythonオブジェクトを自動的にJSONにシリアライズします。
+1.8.0.dev0 では `json_backend="json"` で標準の `json` を選べます。その場合は `datetime` などを保存前に変換してください。既定の `"auto"` は `orjson` があればそれを使います。詳細は [JSON バックエンドの選択](./json_compatibility.md)を参照してください。
 :::
 
 ## レッスン3: 辞書操作
@@ -415,9 +415,9 @@ with NanaSQLite("app.db",
     db["session_123"] = {"user_id": 42}
 ```
 
-### パフォーマンスの最大化
+### LRU の追加パッケージ
 
-`orjson` と `lru-dict` を導入することで、シリアライズとキャッシュ操作の両方を劇的に高速化できます。
+`[speed]` で `orjson`、`lru-dict`、`nanalib` を導入します。LRU で `lru-dict` を利用でき、JSON の読み書きは既定で `orjson` を利用できます。
 
 ```bash
 pip install "nanasqlite[speed]"
@@ -464,14 +464,14 @@ db = NanaSQLite("secure.db",
 
 ## レッスン 12: インストールオプション
 
-NanaSQLite は、用途に合わせて必要な依存関係のみをインストールできるように「Extra」機能を提供しています。
+用途に合う追加パッケージを選べます。`[speed]`・`[all]`・`[dev]` は `orjson` を含みます。[勧告とバックエンドの選び方](./json_compatibility.md)も確認してください。
 
 | オプション名 | 内容 | 主な用途 |
 | :--- | :--- | :--- |
-| `[speed]` | `orjson`, `lru-dict` | パフォーマンスを最大化したい場合 |
+| `[speed]` | `orjson`, `lru-dict`, `nanalib` | C 拡張の LRU を利用する場合 |
 | `[encryption]` | `cryptography` | 暗号化機能を使用したい場合 |
-| `[all]` | 上記すべて | すべての機能を利用したい場合 |
-| `[dev]` | `pytest`, `ruff`, `mypy` 等 | NanaSQLite自体の開発やテストを行う場合 |
+| `[all]` | `orjson`, `lru-dict`, `cryptography`, `validkit-py`, `pydantic`, `google-re2` | 暗号化や検証などを一括で利用する場合 |
+| `[dev]` | `orjson`, `pytest`, `ruff`, `mypy` 等 | NanaSQLite自体の開発やテストを行う場合 |
 
 ```bash
 # Zsh などのシェルでは角括弧を解釈させないためにクォートが必要です

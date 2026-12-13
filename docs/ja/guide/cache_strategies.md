@@ -34,7 +34,7 @@ db = NanaSQLite("app.db", cache_strategy=CacheType.LRU, cache_size=1000)
 `lru-dict` がインストールされている場合、C 拡張による高速 LRU が自動使用されます:
 
 ```bash
-pip install nanasqlite[speed]
+pip install "nanasqlite[speed]"  # orjson + lru-dict + nanalib
 ```
 
 ## TTL キャッシュ

@@ -17,7 +17,8 @@ class NanaSQLite(db_path: str, table: str = "data", bulk_load: bool = False,
                  flush_count: int = 100,
                  v2_chunk_size: int = 1000,
                  v2_max_dlq_size: int | None = 1000,
-                 v2_enable_metrics: bool = False)
+                 v2_enable_metrics: bool = False,
+                 *, json_backend: Literal["auto", "json", "orjson"] = "auto")
 ```
 
 A wrapper class that provides SQLite persistence with a dict-like interface.
@@ -28,6 +29,7 @@ A wrapper class that provides SQLite persistence with a dict-like interface.
 |-----------|------|---------|-------------|
 | `db_path` | `str` | *Required* | Path to SQLite database file |
 | `table` | `str` | `"data"` | Table name used for storage |
+| `json_backend` | `str` | `"auto"` | Use `orjson` if importable, otherwise `json`. Choose `"json"` or `"orjson"` explicitly. Read the result with [`db.json_backend`](./json_compatibility.md) (1.8.0.dev0). |
 | `bulk_load` | `bool` | `False` | Load all data into memory at initialization |
 | `optimize` | `bool` | `True` | Apply performance optimizations |
 | `cache_size_mb` | `int` | `64` | SQLite cache size (MB) |

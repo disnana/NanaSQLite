@@ -5,7 +5,7 @@ Reference for the synchronous NanaSQLite class.
 ## NanaSQLite
 
 ```python
-class NanaSQLite(db_path: str, table: str = 'data', bulk_load: bool = False, optimize: bool = True, cache_size_mb: int = 64, strict_sql_validation: bool = True, validator: Any | None = None, coerce: bool = False, v2_mode: bool = False, v2_config: V2Config | None = None, **kwargs: Any)
+class NanaSQLite(db_path: str, table: str = 'data', bulk_load: bool = False, optimize: bool = True, cache_size_mb: int = 64, strict_sql_validation: bool = True, validator: Any | None = None, coerce: bool = False, v2_mode: bool = False, v2_config: V2Config | None = None, *, json_backend: Literal['auto', 'json', 'orjson'] = 'auto', **kwargs: Any)
 ```
 
 APSW SQLite-backed dict wrapper with Security and Connection Enhancements (v1.2.0).
@@ -27,12 +27,23 @@ In v1.2.0, enhanced dynamic SQL validation, ReDoS protection, and strict connect
 | `coerce` | `bool` | ``True`` の場合、validkit-py の自動変換（コアース）機能を有効にする。 |
 | `v2_mode` | `bool` |  |
 | `v2_config` | `V2Config | None` |  |
+| `json_backend` | `Literal['auto', 'json', 'orjson']` | "auto" (default) uses orjson when available, otherwise json. Select "json" for the standard library or "orjson" to require the optional package. |
 
 
 
 ---
 
 ## Constructor
+
+### `json_backend`
+
+```python
+db.json_backend
+```
+
+**Read-only, 1.8.0.dev0.** Reports the selected backend, `"json"` or `"orjson"`. Child tables created with `table()` inherit it. `HAS_ORJSON` only reports whether `orjson` is importable. Opening with `json_backend="orjson"` raises `ImportError` when unavailable. Invalid settings raise `NanaSQLiteValidationError`. See [choosing a JSON backend](/en/json_compatibility.md) for the standard-library example, exceptions and advisories.
+
+---
 
 ## Core Methods
 

@@ -35,6 +35,8 @@ def __init__(
     lock_timeout: float | None = None,
     validator: Any | None = None,
     coerce: bool = False,
+    *,
+    json_backend: Literal["auto", "json", "orjson"] = "auto",
 )
 ```
 
@@ -44,6 +46,7 @@ AsyncNanaSQLiteインターフェースを初期化します。
 
 - `db_path` (str): SQLiteデータベースファイルのパス。
 - `table` (str, 任意): ストレージに使用するテーブル名。デフォルトは `"data"`。
+- `json_backend`（キーワード専用、1.8.0.dev0）— 既定の `"auto"` は `orjson` をインポートできればそれを使い、なければ標準の `json` を使います。`"json"` と `"orjson"` を明示できます。
 - `max_workers` (int, 任意): スレッドプールの最大スレッド数。デフォルトは `5`。
   - 読み取り負荷が高い並行処理の場合、この値を増やします。
 - `read_pool_size` (int, 任意): 専用の読み取り専用接続プールのサイズ。デフォルトは `0`（無効）。
@@ -52,6 +55,14 @@ AsyncNanaSQLiteインターフェースを初期化します。
 - `strict_sql_validation` など: `NanaSQLite` と同じセキュリティパラメータ。
 - `validator` (dict | Schema | None, 任意): validkit-py のバリデーションスキーマ。`NanaSQLite` の `validator` と同じ動作をします。書き込み時にスキーマ検証を行い、違反時は `NanaSQLiteValidationError` を送出します。使用には `pip install nanasqlite[validation]` が必要です。(v1.3.4b2以降)
 - `coerce` (bool, 任意): `True` の場合、validkit-py の変換済みの値をDBに保存します。**注意**: スキーマの各フィールドバリデーターに `.coerce()` が必要です（例: `v.int().coerce()`）。`validator` が設定されている場合のみ有効。デフォルトは `False`。(v1.3.4b2以降)
+
+### `json_backend`
+
+```python
+db.json_backend
+```
+
+**読み取り専用（1.8.0.dev0）**。選択された `"json"` または `"orjson"` を返します。`table()` で作った子テーブルも親の選択を継承します。`HAS_ORJSON` はインポート可否だけを示します。作成時に指定した `"orjson"` を利用できない場合は `ImportError`、無効な指定なら `NanaSQLiteValidationError` が発生します。標準の `json` の使用例とセキュリティ勧告は [JSON バックエンドの選択](../../site/json_compatibility.md)を参照してください。
 
 ---
 

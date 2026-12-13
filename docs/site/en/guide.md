@@ -18,7 +18,7 @@ A step-by-step guide to learning NanaSQLite from basics to advanced features.
 # Basic installation
 pip install nanasqlite
 
-# Recommended: with performance boosters (quotes recommended for some shells)
+# Optional packages including orjson and lru-dict
 pip install "nanasqlite[speed]"
 ```
 
@@ -126,7 +126,7 @@ with NanaSQLite("tutorial.db") as db:
 ```
 
 ::: warning Note
-NanaSQLite automatically serializes complex Python objects to JSON.
+In 1.8.0.dev0, select `json_backend="json"` to use standard `json` and convert types such as `datetime` before writing. The default `"auto"` uses `orjson` when available. See [choosing a JSON backend](./json_compatibility.md).
 :::
 
 ## Lesson 3: Dictionary Operations
@@ -413,9 +413,9 @@ with NanaSQLite("app.db",
     db["session_123"] = {"user_id": 42}
 ```
 
-### Maximizing Performance
+### Optional LRU packages
 
-By installing `orjson` and `lru-dict`, you can significantly accelerate both JSON serialization and cache operations.
+`[speed]` installs `orjson`, `lru-dict` and `nanalib`. LRU caches can use `lru-dict`. The default JSON backend will use `orjson` when importable.
 
 ```bash
 pip install "nanasqlite[speed]"
@@ -462,14 +462,14 @@ db = NanaSQLite("secure.db",
 
 ## Lesson 12: Installation Options
 
-NanaSQLite provides "Extra" installation options so you can install only the dependencies you need.
+Choose the extras you need. `[speed]`, `[all]` and `[dev]` include `orjson`. Check the [security advisories and backend options](./json_compatibility.md) when deciding which backend to use.
 
 | Option | Includes | Primary Use Case |
 | :--- | :--- | :--- |
-| `[speed]` | `orjson`, `lru-dict` | Maximizing performance |
+| `[speed]` | `orjson`, `lru-dict`, `nanalib` | Using the C extension for LRU |
 | `[encryption]` | `cryptography` | Enabling data encryption features |
-| `[all]` | All of the above | Enabling all runtime features |
-| `[dev]` | `pytest`, `ruff`, `mypy`, etc. | Developing or testing NanaSQLite itself |
+| `[all]` | `orjson`, `lru-dict`, `cryptography`, `validkit-py`, `pydantic`, `google-re2` | Installing LRU, encryption and validation support together |
+| `[dev]` | `orjson`, `pytest`, `ruff`, `mypy`, etc. | Developing or testing NanaSQLite itself |
 
 ```bash
 # Remember to use quotes to prevent shell interpretation of brackets

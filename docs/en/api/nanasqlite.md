@@ -28,7 +28,8 @@ def __init__(self, db_path: str, table: str = "data", bulk_load: bool = False,
              validator: Any | None = None,
              coerce: bool = False,
              memory_first: bool = False,
-             memory_flush_interval: float = 5.0)
+             memory_flush_interval: float = 5.0,
+             *, json_backend: Literal["auto", "json", "orjson"] = "auto")
 ```
 
 Initializes the NanaSQLite database connection.
@@ -37,6 +38,7 @@ Initializes the NanaSQLite database connection.
 
 - `db_path` (str): Path to the SQLite database file.
 - `table` (str, optional): Table name to use for storage. Defaults to `"data"`.
+- `json_backend` (keyword-only, 1.8.0.dev0) — `"auto"` (default) uses `orjson` if importable, otherwise standard `json`. Set `"json"` or `"orjson"` to require a specific backend.
 - `bulk_load` (bool, optional): If `True`, loads all data into memory at initialization. Useful for smaller datasets requiring fast read access. Defaults to `False`.
 - `optimize` (bool, optional): If `True`, applies performance optimizations such as WAL mode and memory-mapped I/O. Defaults to `True`.
 - `cache_size_mb` (int, optional): SQLite cache size in megabytes. Defaults to `64`.
@@ -50,6 +52,14 @@ Initializes the NanaSQLite database connection.
   **Important**: Type coercion requires `.coerce()` to be called on each field validator in the schema (e.g., `v.int().coerce()`). Without that, values whose types don't match the schema still fail validation even when `coerce=True`. This parameter only controls whether the converted result is persisted. Only has effect when `validator` is also set. Defaults to `False`. (v1.3.4b2+)
 - `memory_first` (bool, optional): Enables the CRUD-optimized memory-first mode. Loads the full KVS table into memory, serves CRUD operations from memory, and flushes changed keys through the v2 engine in the background. Requires the default unbounded cache and is single-process only. Defaults to `False`. (v1.5.7+)
 - `memory_flush_interval` (float, optional): Flush interval in seconds for `memory_first=True`. Defaults to `5.0`. (v1.5.7+)
+
+### `json_backend`
+
+```python
+db.json_backend
+```
+
+**Read-only, 1.8.0.dev0.** Reports the selected backend, `"json"` or `"orjson"`. Child tables created with `table()` inherit it. `HAS_ORJSON` only reports whether `orjson` is importable. Opening with `json_backend="orjson"` raises `ImportError` when unavailable. Invalid settings raise `NanaSQLiteValidationError`. See [choosing a JSON backend](../../site/en/json_compatibility.md) for the standard-library example, exceptions and advisories.
 
 ---
 

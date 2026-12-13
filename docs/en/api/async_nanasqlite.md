@@ -35,6 +35,8 @@ def __init__(
     lock_timeout: float | None = None,
     validator: Any | None = None,
     coerce: bool = False,
+    *,
+    json_backend: Literal["auto", "json", "orjson"] = "auto",
 )
 ```
 
@@ -44,6 +46,7 @@ Initializes the AsyncNanaSQLite interface.
 
 - `db_path` (str): Path to the SQLite database file.
 - `table` (str, optional): Table name to use for storage. Defaults to `"data"`.
+- `json_backend` (keyword-only, 1.8.0.dev0) — `"auto"` (default) uses `orjson` if importable, otherwise standard `json`. Set `"json"` or `"orjson"` to require a specific backend.
 - `max_workers` (int, optional): Maximum number of threads in the thread pool. Defaults to `5`.
   - Increase this for high-concurrency read workloads.
 - `read_pool_size` (int, optional): Size of the dedicated read-only connection pool. Defaults to `0` (disabled).
@@ -52,6 +55,14 @@ Initializes the AsyncNanaSQLite interface.
 - `strict_sql_validation`, `allowed_sql_functions`, etc.: Same security parameters as `NanaSQLite`.
 - `validator` (dict | Schema | None, optional): A validkit-py validation schema. Behaves identically to the `validator` parameter of `NanaSQLite`. Validates values on every write and raises `NanaSQLiteValidationError` on schema violations. Requires `pip install nanasqlite[validation]`. (v1.3.4b2+)
 - `coerce` (bool, optional): When `True`, the coerced/converted value returned by validkit-py is stored instead of the original. **Important**: Field validators in the schema must also have `.coerce()` (e.g., `v.int().coerce()`) for type conversion to occur. Only has effect when `validator` is also set. Defaults to `False`. (v1.3.4b2+)
+
+### `json_backend`
+
+```python
+db.json_backend
+```
+
+**Read-only, 1.8.0.dev0.** Reports the selected backend, `"json"` or `"orjson"`. Child tables created with `table()` inherit it. `HAS_ORJSON` only reports whether `orjson` is importable. Opening with `json_backend="orjson"` raises `ImportError` when unavailable. Invalid settings raise `NanaSQLiteValidationError`. See [choosing a JSON backend](../../site/en/json_compatibility.md) for the standard-library example, exceptions and advisories.
 
 ---
 

@@ -8,9 +8,12 @@
 
 ### [1.8.0.dev0] - 未リリース
 
+- 同期・非同期のコンストラクタにキーワード専用の `json_backend` を追加しました。既定の `"auto"` は従来どおり `orjson` をインポートできればそれを使い、なければ標準の `json` を使います。`"json"` と `"orjson"` を明示でき、後者を使用できない場合は `ImportError`、不正な設定には `NanaSQLiteValidationError` が発生します。
+- 読み取り専用の `db.json_backend` で選択結果を確認できます。`table()` の子テーブルも親の選択を継承します。既存の DB を自動で書き換える処理はありません。切り替え時の型変換や性能の再測定については [JSON バックエンドの選択](docs/site/json_compatibility.md)を参照してください。
+- `[speed]`・`[dev]`・`[all]` は引き続き `orjson` を含みます。利用中の版を次の勧告と照合し、修正版への更新時は互換性を再検証してください。[PYSEC-2026-4403](https://osv.dev/vulnerability/PYSEC-2026-4403) · [PYSEC-2026-4404](https://osv.dev/vulnerability/PYSEC-2026-4404) · [PYSEC-2026-4405](https://osv.dev/vulnerability/PYSEC-2026-4405) · [PYSEC-2026-4406](https://osv.dev/vulnerability/PYSEC-2026-4406)
 - 複数キーを最初の読み取り時点に揃える `batch_get_snapshot()` と非同期版 `abatch_get_snapshot()` を追加しました。既定では存在するキーだけを辞書で返し、保存した `null` と欠損を区別できます。`require_all=True` では入力順で最初の欠損キーに対して `KeyError` が発生します。
 - `batch_contains_snapshot()` と `abatch_contains_snapshot()` は値をデコードせず、各キーの有無を真偽値で返します。どちらの一括読み取りでも `chunk_size`（既定 900）でクエリごとのキー数を制限できます。SQL が複数に分かれても、1 回の呼び出しで同じスナップショットを使います。
-- 新 API はキャッシュを参照・更新しません。既存の `batch_get()` の動作と既定の設定は変わりません。v1 の即時保存が対象で、既存のトランザクション、読み取りトランザクションを保持するカーソル、v2、`memory_first`、TTL、フックなどは例外になります。[使い分けと移行時の注意](docs/site/snapshot_reads.md)を参照してください。
+- 新 API はキャッシュを参照・更新しません。従来の `batch_get()` は引き続きキャッシュを利用します。v1 の即時保存が対象で、既存のトランザクション、読み取りトランザクションを保持するカーソル、v2、`memory_first`、TTL、フックなどは例外になります。[使い分けと移行時の注意](docs/site/snapshot_reads.md)を参照してください。
 - 非同期版の両メソッドはコルーチンの実行開始時にキーのリストをコピーします。受付待ちの間に呼び出し元がリストを書き換えても、処理対象は変わりません。
 - APSW 3.40 で `cache_consistency="auto"` の変更検知時に `AttributeError` が発生する問題を修正しました。
 
@@ -1378,9 +1381,12 @@
 
 ### [1.8.0.dev0] - Unreleased
 
+- Added the keyword-only `json_backend` option to both constructors. The default `"auto"` preserves automatic selection of `orjson` when available and standard `json` otherwise. Select `"json"` or `"orjson"` explicitly to require a backend. Unavailable `"orjson"` raises `ImportError` and invalid settings raise `NanaSQLiteValidationError`.
+- The read-only `db.json_backend` reports the selected backend. Child tables inherit it through `table()`. Changing backends does not rewrite existing files. See [choosing a JSON backend](docs/site/en/json_compatibility.md) for type conversions and performance checks.
+- The `[speed]`, `[dev]` and `[all]` extras still include `orjson`. Check your version against these advisories and retest compatibility when updating to a patched version. [PYSEC-2026-4403](https://osv.dev/vulnerability/PYSEC-2026-4403) · [PYSEC-2026-4404](https://osv.dev/vulnerability/PYSEC-2026-4404) · [PYSEC-2026-4405](https://osv.dev/vulnerability/PYSEC-2026-4405) · [PYSEC-2026-4406](https://osv.dev/vulnerability/PYSEC-2026-4406)
 - Added `batch_get_snapshot()` and its async counterpart `abatch_get_snapshot()`. All keys share the snapshot established by the first read. By default, existing keys appear once and stored `null` values are distinguishable from absent keys. With `require_all=True`, the first missing key in input order raises `KeyError`.
 - Added `batch_contains_snapshot()` and `abatch_contains_snapshot()` to check each key without decoding values. Both snapshot operations accept `chunk_size` (default 900) to limit keys per query. All queries in one call share the same snapshot.
-- The new methods bypass the cache and leave it unchanged. Existing `batch_get()` behavior and defaults are unchanged. Snapshot reads require v1 immediate persistence and reject active transactions, cursors holding a read transaction, v2, `memory_first`, TTL and hooks. See [when to use snapshot reads](docs/site/en/snapshot_reads.md).
+- The new methods bypass the cache and leave it unchanged. The existing `batch_get()` continues to use the cache. Snapshot reads require v1 immediate persistence and reject active transactions, cursors holding a read transaction, v2, `memory_first`, TTL and hooks. See [when to use snapshot reads](docs/site/en/snapshot_reads.md).
 - Both async snapshot methods copy the input list when the coroutine starts running. Later changes to the list while waiting for admission cannot alter the requested keys.
 - Fixed an `AttributeError` during change detection with `cache_consistency="auto"` on APSW 3.40.
 

@@ -13,6 +13,7 @@ A dict-like SQLite wrapper with instant persistence and intelligent caching.
   - [Async Support](guide/async.md)
   - [Transactions](guide/transactions.md)
   - [Snapshot reads](../site/en/snapshot_reads.md)
+  - [Choosing a JSON backend](../site/en/json_compatibility.md)
   - [Error Handling](guide/error_handling.md)
   - [Performance](guide/performance.md)
   - [Best Practices](guide/best_practices.md)
@@ -148,6 +149,7 @@ For more detailed information, please refer to the following guides:
 - **[Async Support](guide/async.md)**: How to use `AsyncNanaSQLite` for non-blocking operations.
 - **[Transactions](guide/transactions.md)**: Ensuring data integrity and optimizing bulk writes.
 - **[Snapshot reads](../site/en/snapshot_reads.md)** — Read related keys at one point in time and choose between cached and snapshot reads (1.8.0 development version).
+- **[Choosing a JSON backend](../site/en/json_compatibility.md)** — Choose `auto`, `json` or `orjson` and check compatibility with existing data (1.8.0 development version).
 - **[Error Handling](guide/error_handling.md)**: Handling exceptions and troubleshooting.
 - **[Performance](guide/performance.md)**: Tuning NanaSQLite for maximum speed.
 - **[Best Practices](guide/best_practices.md)**: Recommended patterns for production use.

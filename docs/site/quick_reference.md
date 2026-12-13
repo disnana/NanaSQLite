@@ -27,7 +27,8 @@ class NanaSQLite(db_path: str, table: str = "data", bulk_load: bool = False,
                  flush_count: int = 100,
                  v2_chunk_size: int = 1000,
                  v2_max_dlq_size: int | None = 1000,
-                 v2_enable_metrics: bool = False)
+                 v2_enable_metrics: bool = False,
+                 *, json_backend: Literal["auto", "json", "orjson"] = "auto")
 ```
 
 SQLiteの永続化をdict形式のインターフェースで提供するラッパークラス。
@@ -38,6 +39,7 @@ SQLiteの永続化をdict形式のインターフェースで提供するラッ�
 |-----------|------|---------|-------------|
 | `db_path` | `str` | *必須* | SQLite データベースファイルへのパス |
 | `table` | `str` | `"data"` | ストレージに使用するテーブル名 |
+| `json_backend` | `str` | `"auto"` | `orjson` を利用できればそれを使い、なければ標準の `json` を使います。`"json"` と `"orjson"` を指定でき、結果は [`db.json_backend`](./json_compatibility.md) で確認できます（1.8.0.dev0）。 |
 | `bulk_load` | `bool` | `False` | 初期化時に全データをメモリにロード |
 | `optimize` | `bool` | `True` | パフォーマンス最適化を適用 |
 | `cache_size_mb` | `int` | `64` | SQLiteのキャッシュサイズ (MB) |

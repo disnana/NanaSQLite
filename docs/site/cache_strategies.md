@@ -79,7 +79,7 @@ val = db.get_fresh("key1")  # キャッシュをバイパスしてDBから直接
 `lru-dict` パッケージがインストールされている場合、C 拡張による高速 LRU が自動的に使用されます。
 
 ```bash
-pip install nanasqlite[speed]  # lru-dict + orjson をインストール
+pip install "nanasqlite[speed]"  # orjson + lru-dict + nanalib
 ```
 
 速度比較:

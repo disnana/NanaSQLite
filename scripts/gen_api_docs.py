@@ -253,7 +253,11 @@ def format_docstring(doc, lang="ja", sig=None):
                 continue
 
             p_desc = parsed_args.get(p_name, "")
+            if p_name == "json_backend" and lang == "ja":
+                p_desc = '既定の `"auto"` は `orjson` を優先し、利用できないときは標準の `json` を使います。`"json"` と `"orjson"` を明示できます。'
             p_type = get_type_name(p_param.annotation)
+            if p_name == "json_backend":
+                p_type = str(p_param.annotation).replace("typing.", "")
             p_type_text = f"`{p_type}`" if p_type != "Any" else ""
 
             # If no description in docstring, we still list the argument if it has a type
@@ -326,9 +330,9 @@ def clean_signature(sig_str):
     return s
 
 
-def batch_read_docs(name, lang):
-    """Reuse the localized GitHub method description below its Python signature."""
-    filename = "async_nanasqlite.md" if name.startswith("a") else "nanasqlite.md"
+def localized_api_docs(name, lang, is_async):
+    """Reuse the localized GitHub API description below the first Python block."""
+    filename = "async_nanasqlite.md" if is_async else "nanasqlite.md"
     reference = Path(__file__).parent.parent / "docs" / lang / "api" / filename
     text = reference.read_text(encoding="utf-8")
     match = re.search(rf"^### `{name}`\n\n```python\n.*?\n```\n(.*?)(?=^### |^---$|\Z)", text, re.M | re.S)
@@ -399,6 +403,10 @@ def generate_class_md(cls_obj, title, description="", lang="ja"):
         group_title = GROUP_HEADERS[group][lang]
         md += f"## {group_title}\n\n"
 
+        if group == "Constructor" and isinstance(getattr(cls_obj, "json_backend", None), property):
+            md += "### `json_backend`\n\n```python\ndb.json_backend\n```\n\n"
+            md += localized_api_docs("json_backend", lang, cls_obj.__name__ == "AsyncNanaSQLite") + "\n---\n\n"
+
         for name, method in methods_in_group:
             if name == "__init__":
                 continue  # Skip init as we show it at class level
@@ -413,7 +421,7 @@ def generate_class_md(cls_obj, title, description="", lang="ja"):
             prefix = "async " if name in BATCH_READ_METHODS and inspect.iscoroutinefunction(method) else ""
             md += f"```python\n{prefix}def {name}{clean_signature(str(sig))}\n```\n\n"
             if name in BATCH_READ_METHODS:
-                doc = batch_read_docs(name, lang)
+                doc = localized_api_docs(name, lang, inspect.iscoroutinefunction(method))
             else:
                 doc = format_docstring(method.__doc__, lang, sig)
             if doc:

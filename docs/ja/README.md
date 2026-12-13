@@ -13,6 +13,7 @@ dict風インターフェースでSQLite永続化を実現するライブラリ�
   - [非同期サポート](guide/async.md)
   - [トランザクション](guide/transactions.md)
   - [スナップショット読み取り](../site/snapshot_reads.md)
+  - [JSON バックエンドの選択](../site/json_compatibility.md)
   - [エラーハンドリング](guide/error_handling.md)
   - [パフォーマンス](guide/performance.md)
   - [ベストプラクティス](guide/best_practices.md)
@@ -148,6 +149,7 @@ for key in db.keys():
 - **[非同期サポート](guide/async.md)**: `AsyncNanaSQLite` の使用方法。
 - **[トランザクション](guide/transactions.md)**: データの整合性と一括書き込みの最適化。
 - **[スナップショット読み取り](../site/snapshot_reads.md)** — 複数キーを同じ時点の値で取得する方法と、通常の一括取得との使い分け（1.8.0 開発版）。
+- **[JSON バックエンドの選択](../site/json_compatibility.md)** — `auto`・`json`・`orjson` の選び方、既存の値との互換性、性能の再測定（1.8.0 開発版）。
 - **[エラーハンドリング](guide/error_handling.md)**: 例外処理とトラブルシューティング。
 - **[パフォーマンス](guide/performance.md)**: NanaSQLiteの速度チューニング。
 - **[ベストプラクティス](guide/best_practices.md)**: 本番環境での推奨パターン。
