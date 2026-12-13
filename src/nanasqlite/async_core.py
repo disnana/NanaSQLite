@@ -571,24 +571,39 @@ class AsyncNanaSQLite:
         await self._ensure_initialized()
         return await self._run_in_executor(self._db.get_dlq_summary)
 
-    async def aiter_items(self, batch_size: int = 1000) -> AsyncIterator[tuple[str, Any]]:
-        """Async keyset iteration; see NanaSQLite.iter_items for consistency rules."""
+    async def aiter_items(
+        self, batch_size: int = 1000, *, after_key: str | None = None
+    ) -> AsyncIterator[tuple[str, Any]]:
+        """Yield pairs strictly after after_key, using NanaSQLite.iter_items consistency rules.
+
+        Save the last processed key for resumption. Later pages may see new commits.
+        """
+        # Preserve the original async ValueError for invalid batch sizes.
         if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size <= 0:
             raise ValueError("batch_size must be a positive integer")
+        NanaSQLite._validate_key_page(batch_size, after_key)
         await self._ensure_initialized()
         await self._run_in_executor(self._db._prepare_iteration)
-        after = None
         while True:
-            page = await self._run_in_executor(self._db._iter_items_page, after, batch_size)
+            page = await self._run_in_executor(self._db._iter_items_page, after_key, batch_size)
             if not page:
                 return
-            after = page[-1][0]
+            after_key = page[-1][0]
             for item in page:
                 self._admission.check_owner()
                 yield item
             if len(page) < batch_size:
                 return
             del item, page  # Release the consumed page before the next executor call.
+
+    async def aiter_values(self, batch_size: int = 1000, *, after_key: str | None = None) -> AsyncIterator[Any]:
+        """Yield values in key order from bounded pages, strictly after after_key.
+
+        Use aiter_items instead when a key is needed for resumption.
+        """
+        async for _, value in self.aiter_items(batch_size, after_key=after_key):
+            yield value
+            del value
 
     async def aiter_keys(self, batch_size: int = 1000, *, after_key: str | None = None) -> AsyncIterator[str]:
         """Read persisted keys one page at a time, strictly after after_key.
@@ -2282,6 +2297,8 @@ class AsyncNanaSQLite:
     count_present = acount_present
     put_if_absent = aput_if_absent
     iter_keys = aiter_keys
+    iter_items = aiter_items
+    iter_values = aiter_values
     afind_items_by = find_items_by
     contains = acontains
     keys = akeys

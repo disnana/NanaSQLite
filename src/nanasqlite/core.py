@@ -1596,27 +1596,38 @@ class NanaSQLite(MutableMapping):
             if self._v2_engine.get_status()["failed_count"]:
                 raise NanaSQLiteDatabaseError("Cannot iterate with unresolved failed writes")
 
-    def iter_items(self, batch_size: int = 1000) -> Iterator[tuple[str, Any]]:
+    def iter_items(self, batch_size: int = 1000, *, after_key: str | None = None) -> Iterator[tuple[str, Any]]:
         """Yield persisted KVS pairs in key order using bounded keyset pages.
 
+        Resume strictly after after_key using the table's key order. None
+        starts at the beginning, while "" skips an empty key. To resume a
+        partial page, pass the last successfully processed key.
         Flushes write-back data first and rejects unresolved failed writes.
         Applies decryption and read hooks without filling the cache. No cursor
         or lock survives a yield. Concurrent changes may affect later pages;
         use a verified backup when a stable export snapshot is required.
         """
-        if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size <= 0:
-            raise NanaSQLiteValidationError("batch_size must be a positive integer")
+        self._validate_key_page(batch_size, after_key)
         self._prepare_iteration()
-        after = None
         while True:
-            page = self._iter_items_page(after, batch_size)
+            page = self._iter_items_page(after_key, batch_size)
             if not page:
                 return
-            after = page[-1][0]
+            after_key = page[-1][0]
             yield from page
             if len(page) < batch_size:
                 return
             del page  # Release the consumed page before reading its successor.
+
+    def iter_values(self, batch_size: int = 1000, *, after_key: str | None = None) -> Iterator[Any]:
+        """Yield decoded values in key order, strictly after after_key.
+
+        Uses the bounded pages and read hooks of iter_items. Values may
+        repeat. Use iter_items to keep a key for resuming a later scan.
+        """
+        for _, value in self.iter_items(batch_size, after_key=after_key):
+            yield value
+            del value
 
     @staticmethod
     def _validate_key_page(batch_size: int, after_key: str | None) -> None:
