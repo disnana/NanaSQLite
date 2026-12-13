@@ -87,6 +87,14 @@ _BATCH_GET_FULL_PLACEHOLDERS = ",".join("?" for _ in range(_BATCH_GET_CHUNK_SIZE
 _JSON_PATH_STEP = re.compile(r'\.(?:"(?:[^"\\]|\\.)*"|[^".\[][^.\[]*)|\[(?:[0-9]+|#(?:-[0-9]+)?)\]', re.DOTALL)
 
 
+def _resolve_json_backend(name: str) -> Literal["json", "orjson"]:
+    if not isinstance(name, str) or name not in ("auto", "json", "orjson"):
+        raise NanaSQLiteValidationError("json_backend must be 'auto', 'json' or 'orjson'")
+    if name == "orjson" and not HAS_ORJSON:
+        raise ImportError("json_backend='orjson' requires the optional orjson package")
+    return "orjson" if name == "orjson" or (name == "auto" and HAS_ORJSON) else "json"
+
+
 def _quote_json_path(path: str) -> str:
     # SQLite stops walking a path at the first missing member. An invalid suffix
     # can otherwise survive CREATE INDEX and break a later insert or update.
@@ -446,11 +454,15 @@ class NanaSQLite(MutableMapping):
         coerce: bool = False,
         v2_mode: bool = False,
         v2_config: V2Config | None = None,
+        *,
+        json_backend: Literal["auto", "json", "orjson"] = "auto",
         **kwargs: Any,
     ):
         """
         Args:
             db_path: SQLiteデータベースファイルのパス
+            json_backend: "auto" (default) uses orjson when available, otherwise json.
+                Select "json" for the standard library or "orjson" to require the optional package.
             table: 使用するテーブル名 (デフォルト: "data")
             bulk_load: Trueの場合、初期化時に全データをメモリに読み込む
             optimize: Trueの場合、WALモードなど高速化設定を適用
@@ -474,6 +486,8 @@ class NanaSQLite(MutableMapping):
             _shared_connection: 内部用：共有する接続
             _shared_lock: 内部用：共有するロック
         """
+        self._json_backend = _resolve_json_backend(json_backend)
+        self._json_loads = orjson.loads if self._json_backend == "orjson" else json.loads
         self._db_path: str = db_path
         # Extract parameters from kwargs for backward compatibility and internal use
         encryption_key = kwargs.get("encryption_key")
@@ -1007,6 +1021,11 @@ class NanaSQLite(MutableMapping):
         return self is other
 
     @property
+    def json_backend(self) -> Literal["json", "orjson"]:
+        """Return the JSON codec selected at construction, including for child tables."""
+        return self._json_backend
+
+    @property
     def _validator(self) -> Any:
         """後方互換性とテストのためのプロパティ。ValidkitHookからスキーマを返します"""
         for hook in self._hooks:
@@ -1237,8 +1256,7 @@ class NanaSQLite(MutableMapping):
 
     def _serialize(self, value: Any) -> bytes | str:
         """シリアライズ (JSON -> Encryption if enabled)"""
-        # Use fastest available JSON serializer
-        if HAS_ORJSON:
+        if self._json_backend == "orjson":
             # orjson returns bytes
             data = orjson.dumps(value)
             # PERF-29: fast-path for the common no-encryption case: skip the
@@ -1263,17 +1281,13 @@ class NanaSQLite(MutableMapping):
             return nonce + ciphertext
 
         # Fallback: no encryption, no fast-path (should not normally be reached)  # pragma: no cover
-        if HAS_ORJSON:
-            return data.decode("utf-8")
-        return json_str  # type: ignore[return-value]
+        return data.decode("utf-8")
 
     def _deserialize(self, value: bytes | str) -> Any:
         """デシリアライズ (Decryption if enabled -> JSON)"""
         if self._fernet:
             decoded = self._fernet.decrypt(value).decode("utf-8")
-            if HAS_ORJSON:
-                return orjson.loads(decoded)
-            return json.loads(decoded)
+            return self._json_loads(decoded)
 
         if self._aead:
             if not isinstance(value, bytes):
@@ -1286,9 +1300,7 @@ class NanaSQLite(MutableMapping):
                     "AEAD encryption is enabled but received non-bytes data; treating it as an explicitly allowed "
                     "unencrypted legacy value"
                 )
-                if HAS_ORJSON:
-                    return orjson.loads(value)
-                return json.loads(value)
+                return self._json_loads(value)
 
             # Validate minimum size:
             # 12-byte nonce + 16-byte AES-GCM/ChaCha20-Poly1305 auth tag = 28 bytes minimum.
@@ -1311,14 +1323,10 @@ class NanaSQLite(MutableMapping):
                 raise NanaSQLiteDatabaseError(
                     "Failed to decrypt value: authentication tag mismatch or corrupted data"
                 ) from exc
-            if HAS_ORJSON:
-                return orjson.loads(decoded)
-            return json.loads(decoded)
+            return self._json_loads(decoded)
 
         # No encryption path
-        if HAS_ORJSON:
-            return orjson.loads(value)
-        return json.loads(value)
+        return self._json_loads(value)
 
     def _write_to_db(self, key: str, value: Any) -> None:
         """即時書き込み: SQLiteに値を保存"""
@@ -1757,7 +1765,7 @@ class NanaSQLite(MutableMapping):
         """Choose the default plaintext parser once, preserving custom and encrypted decoding."""
         decode = self._deserialize
         if self._no_encrypt and getattr(decode, "__func__", None) is NanaSQLite._deserialize:
-            return orjson.loads if HAS_ORJSON else json.loads
+            return self._json_loads
         return decode
 
     def _read_all_values(self) -> dict[str, Any]:
@@ -4823,6 +4831,7 @@ class NanaSQLite(MutableMapping):
             child = NanaSQLite(
                 self._db_path,
                 table=table_name,
+                json_backend=self._json_backend,
                 cache_strategy=strat,
                 cache_size=size,
                 cache_ttl=ttl,

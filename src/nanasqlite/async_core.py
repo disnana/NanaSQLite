@@ -32,7 +32,7 @@ import weakref
 from collections.abc import AsyncIterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from typing import Any
+from typing import Any, Literal
 
 import apsw
 
@@ -56,6 +56,7 @@ from .core import (
     NanaSQLite,
     V2Config,
     _is_read_sql,
+    _resolve_json_backend,
 )
 from .exceptions import NanaSQLiteClosedError, NanaSQLiteDatabaseError
 from .protocols import NanaHook
@@ -132,11 +133,15 @@ class AsyncNanaSQLite:
         coerce: bool = False,
         v2_mode: bool = False,
         v2_config: V2Config | None = None,
+        *,
+        json_backend: Literal["auto", "json", "orjson"] = "auto",
         **kwargs: Any,
     ) -> None:
         """
         Args:
             db_path: SQLiteデータベースファイルのパス
+            json_backend: "auto" (default) uses orjson when available, otherwise json.
+                Select "json" for the standard library or "orjson" to require the optional package.
             table: 使用するテーブル名 (デフォルト: "data")
             bulk_load: Trueの場合、初期化時に全データをメモリに読み込む
             optimize: Trueの場合、WALモードなど高速化設定を適用
@@ -157,6 +162,7 @@ class AsyncNanaSQLite:
             v2_config: V2エンジンの構成オブジェクト
             **kwargs: その他の設定項目のための可変引数 (allowed_sql_functions, cache_ttl 等)
         """
+        self._json_backend = _resolve_json_backend(json_backend)
         # Extract parameters from kwargs for backward compatibility and internal use
         thread_name_prefix = kwargs.get("thread_name_prefix", "AsyncNanaSQLite")
         cache_strategy = kwargs.get("cache_strategy", CacheType.UNBOUNDED)
@@ -263,6 +269,11 @@ class AsyncNanaSQLite:
         self._init_lock: asyncio.Lock | None = None
 
     @property
+    def json_backend(self) -> Literal["json", "orjson"]:
+        """Return the JSON codec selected at construction, including for child tables."""
+        return self._json_backend
+
+    @property
     def _validator(self) -> Any:
         """後方互換性とテストのためのプロパティ"""
         if self._db is not None:
@@ -352,6 +363,7 @@ class AsyncNanaSQLite:
                 lambda: NanaSQLite(
                     self._db_path,
                     table=self._table,
+                    json_backend=self._json_backend,
                     bulk_load=self._bulk_load,
                     optimize=self._optimize,
                     cache_size_mb=self._cache_size_mb,
@@ -1760,6 +1772,7 @@ class AsyncNanaSQLite:
         async_sub_db: AsyncNanaSQLite = object.__new__(AsyncNanaSQLite)
         async_sub_db._db_path = self._db_path
         async_sub_db._table = table_name
+        async_sub_db._json_backend = sub_db.json_backend
         async_sub_db._bulk_load = self._bulk_load
         async_sub_db._optimize = self._optimize
         async_sub_db._cache_size_mb = self._cache_size_mb
