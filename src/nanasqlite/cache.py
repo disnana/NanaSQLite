@@ -260,41 +260,35 @@ class TTLCache(CacheStrategy):
 
         self._data = ExpiringDict(expiration_time=ttl, on_expire=on_expire)
         self._max_size = max_size
-        self._cached_keys: set[str] = set()
 
     def get(self, key: str) -> Any | None:
         return self._data.get(key)
 
-    def set(self, key: str, value: Any) -> None:
-        if self._max_size and self._max_size > 0:
-            if key not in self._data and len(self._data) >= self._max_size:
-                oldest_key = next(iter(self._data))
-                del self._data[oldest_key]
-                self._cached_keys.discard(oldest_key)
-
-        self._data[key] = value
-        self._cached_keys.add(key)
+    def set(self, key: str, value: Any, *, expiry_data: Any = None) -> None:
+        self._data.set_entry(key, value, max_size=self._max_size, expiry_data=expiry_data)
 
     def delete(self, key: str) -> None:
-        if key in self._data:
-            del self._data[key]
-        self._cached_keys.discard(key)
+        del self._data[key]
+
+    def live_counts(self) -> tuple[int, int]:
+        return self._data.live_counts(MISSING)
+
+    def has_entry(self, key: str) -> bool:
+        return self._data.has_entry(key)
 
     def clear(self) -> None:
-        self._data.clear()
-        self._cached_keys.clear()
+        self._data.clear_entries()
 
     def close(self) -> None:
         """Stop the underlying expiration worker permanently."""
         self._data.close()
-        self._cached_keys.clear()
 
     def mark_cached(self, key: str) -> None:
         self.set(key, MISSING)
 
     def is_cached(self, key: str) -> bool:
-        # Check both the real data (which might contain MISSING) and the separate set if used
-        return key in self._data or key in self._cached_keys
+        # Negative entries already live in ExpiringDict as MISSING.
+        return key in self._data
 
     def invalidate(self, key: str) -> None:
         self.delete(key)

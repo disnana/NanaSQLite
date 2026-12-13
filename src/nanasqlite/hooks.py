@@ -281,6 +281,11 @@ class CheckHook(BaseHook):
         return value
 
 
+def _raw_items(db: Any) -> Any:
+    # Preserve the mapping protocol for ordinary dictionaries and test doubles.
+    return getattr(db, "_raw_items", db.items)()
+
+
 class UniqueHook(BaseHook):
     """Ensures a specific field in a dictionary value is unique across the table.
 
@@ -381,7 +386,7 @@ class UniqueHook(BaseHook):
         """
         self._value_to_key.clear()
         self._duplicate_field_values.clear()
-        for k, v in db.items():
+        for k, v in _raw_items(db):
             val = self._extract_field(k, v)
             if val is None:
                 continue
@@ -443,7 +448,7 @@ class UniqueHook(BaseHook):
 
                 if is_known_duplicate:
                     # 既知の重複値に対しては O(N) スキャンにフォールバックして正確に検証
-                    for k, v in db.items():
+                    for k, v in _raw_items(db):
                         if k == key:
                             continue
                         if self._extract_field(k, v) == check_val:
@@ -456,7 +461,7 @@ class UniqueHook(BaseHook):
             if check_val is None:
                 return value
             # O(N) フルスキャン
-            for k, v in db.items():
+            for k, v in _raw_items(db):
                 if k == key:
                     continue
                 if self._extract_field(k, v) == check_val:
@@ -506,7 +511,7 @@ class UniqueHook(BaseHook):
 
         updated_keys = set(mapping)
         existing_values = []
-        for key, value in db.items():
+        for key, value in _raw_items(db):
             if key in updated_keys:
                 continue
             existing_value = self._extract_field(key, value)

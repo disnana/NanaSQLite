@@ -52,6 +52,9 @@ class ExpiringDict(collections.abc.MutableMapping):
         self._expiration_time = expiration_time
         self._mode = mode
         self._on_expire = on_expire
+        # Optional, immutable expiry evidence is captured at publication and
+        # detached under the same lock as the value before invoking a callback.
+        self._expiry_data: dict[str, Any] = {}
 
         # Mode specific structures
         self._timers: dict[str, threading.Timer] = {}
@@ -134,8 +137,7 @@ class ExpiringDict(collections.abc.MutableMapping):
                         key, expected_expiry, current_expiry,
                     )
                 else:
-                    value = self._data.pop(key)
-                    self._exptimes.pop(key, None)
+                    value = self._pop_expired(key)
                     if self._on_expire:
                         callback_args = (key, value)
                     logger.debug("Key '%s' expired and removed.", key)
@@ -167,8 +169,7 @@ class ExpiringDict(collections.abc.MutableMapping):
             if key in self._exptimes and self._exptimes[key] <= now:
                 expired = True
                 if key in self._data:
-                    value = self._data.pop(key)
-                    self._exptimes.pop(key, None)
+                    value = self._pop_expired(key)
                     if self._on_expire:
                         callback_args = (key, value)
                     logger.debug("Key '%s' expired and removed.", key)
@@ -183,23 +184,68 @@ class ExpiringDict(collections.abc.MutableMapping):
                 logger.error("Error in ExpiringDict on_expire callback for key '%s': %s", callback_args[0], e)
         return expired
 
+    def _pop_expired(self, key: str) -> Any:
+        self._exptimes.pop(key, None)
+        value = self._data.pop(key, None)
+        return self._expiry_data.pop(key, value)
+
     def __setitem__(self, key: str, value: Any) -> None:
-        expiry = time.time() + self._expiration_time
+        self.set_entry(key, value)
+
+    def set_entry(
+        self, key: str, value: Any, *, max_size: int | None = None, expiry_data: Any = None
+    ) -> None:
+        """Replace before evicting so a stale deadline cannot expire a replacement."""
+        expired = None
         with self._lock:
+            now = time.time()
+            expiry = now + self._expiration_time
             # If item already exists, remove it first to maintain insertion order (for FIFO/Scheduler)
             if key in self._data:
                 # PERF-B: Only call _cancel_timer in TIMER mode; in SCHEDULER mode
                 # _timers/_async_tasks are always empty so the call is pure overhead.
                 if self._mode == ExpirationMode.TIMER:
                     self._cancel_timer(key)
-                del self._data[key]
-                del self._exptimes[key]
+                self._pop_expired(key)
+            elif max_size and max_size > 0 and len(self._data) >= max_size:
+                oldest = next(iter(self._data))
+                due = self._exptimes[oldest] <= now
+                if self._mode == ExpirationMode.TIMER:
+                    self._cancel_timer(oldest)
+                removed = self._pop_expired(oldest)
+                if due and self._on_expire:
+                    expired = (oldest, removed)
 
             self._data[key] = value
             self._exptimes[key] = expiry
+            if expiry_data is not None:
+                self._expiry_data[key] = expiry_data
 
             if self._mode == ExpirationMode.TIMER:
                 self._set_timer(key)
+        if expired is not None and self._on_expire is not None:
+            try:
+                self._on_expire(*expired)
+            except Exception as exc:  # pylint: disable=broad-exception-caught
+                logger.error("Error in ExpiringDict on_expire callback for key '%s': %s", expired[0], exc)
+
+    def live_counts(self, missing: Any) -> tuple[int, int]:
+        """Count live entries without invoking expiration callbacks."""
+        with self._lock:
+            now = time.time()
+            positive = negative = 0
+            for key, deadline in self._exptimes.items():
+                if deadline > now:
+                    if self._data[key] is missing:
+                        negative += 1
+                    else:
+                        positive += 1
+            return positive, negative
+
+    def has_entry(self, key: str) -> bool:
+        """Include expired entries that have not yet been removed."""
+        with self._lock:
+            return key in self._data
 
     def _set_timer(self, key: str) -> None:
         """Set individual timer (TIMER mode)."""
@@ -238,8 +284,7 @@ class ExpiringDict(collections.abc.MutableMapping):
         with self._lock:
             if key in self._exptimes and self._exptimes[key] <= time.time():
                 key_expired = True
-                value = self._data.pop(key, None)
-                self._exptimes.pop(key, None)
+                value = self._pop_expired(key)
                 if self._on_expire is not None:
                     callback_args = (key, value)
             else:
@@ -264,8 +309,7 @@ class ExpiringDict(collections.abc.MutableMapping):
             if self._mode == ExpirationMode.TIMER:
                 self._cancel_timer(key)
             if key in self._data:
-                del self._data[key]
-                del self._exptimes[key]
+                self._pop_expired(key)
 
     def __iter__(self) -> Iterator[str]:
         # PERF-01: collect all expired keys in a single lock acquisition instead
@@ -276,8 +320,7 @@ class ExpiringDict(collections.abc.MutableMapping):
             live_keys: list[str] = []
             for key in list(self._data):
                 if key in self._exptimes and self._exptimes[key] <= now:
-                    value = self._data.pop(key, None)
-                    self._exptimes.pop(key, None)
+                    value = self._pop_expired(key)
                     if self._on_expire:
                         expired_callbacks.append((key, value))
                 else:
@@ -304,13 +347,18 @@ class ExpiringDict(collections.abc.MutableMapping):
         """Update the expiration callback."""
         self._on_expire = callback
 
-    def clear(self) -> None:
+    def clear_entries(self) -> None:
+        """Drop entries without joining a scheduler that may need the DB lock."""
         with self._lock:
-            # Use tuple() to create a copy of keys for safe iteration while modifying the original dict
-            for key in tuple(self._timers):
+            for key in tuple(set(self._timers) | set(self._async_tasks)):
                 self._cancel_timer(key)
             self._data.clear()
             self._exptimes.clear()
+            self._expiry_data.clear()
+
+    def clear(self) -> None:
+        with self._lock:
+            self.clear_entries()
             self._scheduler_running = False
             self._stop_event.set()
         if self._scheduler_thread and self._scheduler_thread.is_alive():
@@ -338,10 +386,7 @@ class ExpiringDict(collections.abc.MutableMapping):
         ``NanaSQLite.close()`` would leak a new daemon thread.
         """
         with self._lock:
-            for key in tuple(set(self._timers) | set(self._async_tasks)):
-                self._cancel_timer(key)
-            self._data.clear()
-            self._exptimes.clear()
+            self.clear_entries()
             self._scheduler_running = False
             self._stop_event.set()
         if self._scheduler_thread and self._scheduler_thread.is_alive():

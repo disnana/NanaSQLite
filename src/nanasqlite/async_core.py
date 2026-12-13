@@ -55,6 +55,7 @@ from .core import (
     V2Config,
     _is_read_sql,
     _resolve_json_backend,
+    _resolve_ttl_scope,
 )
 from .exceptions import NanaSQLiteClosedError, NanaSQLiteDatabaseError, NanaSQLiteTransactionError
 from .protocols import NanaHook
@@ -166,11 +167,14 @@ class AsyncNanaSQLite:
         v2_config: V2Config | None = None,
         *,
         json_backend: Literal["auto", "json", "orjson"] = "auto",
+        ttl_scope: Literal["cache", "database"] | None = None,
         **kwargs: Any,
     ) -> None:
         """
         Args:
             db_path: SQLiteデータベースファイルのパス
+            ttl_scope: TTL の失効対象。"cache" keeps SQLite rows (default), "database"
+                also attempts to delete the unchanged row. Not a durable deadline.
             json_backend: "auto" (default) uses orjson when available, otherwise json.
                 Select "json" for the standard library or "orjson" to require the optional package.
             table: 使用するテーブル名 (デフォルト: "data")
@@ -211,7 +215,7 @@ class AsyncNanaSQLite:
         read_pool_size = kwargs.get("read_pool_size", 0)
         cache_size = kwargs.get("cache_size")
         cache_ttl = kwargs.get("cache_ttl")
-        cache_persistence_ttl = kwargs.get("cache_persistence_ttl", False)
+        cache_persistence_ttl = _resolve_ttl_scope(cache_strategy, ttl_scope, kwargs.get("cache_persistence_ttl"))
         encryption_mode = kwargs.get("encryption_mode", "aes-gcm")
         lock_timeout = kwargs.get("lock_timeout")
         # override coerce from kwargs if provided (v1 signature compatibility)
@@ -294,6 +298,7 @@ class AsyncNanaSQLite:
         self._v2_enable_metrics = v2_enable_metrics
 
         self._closed = False
+        self._table_parent: AsyncNanaSQLite | None = None
         self._child_instances = weakref.WeakSet()  # WeakSetによる弱参照追跡（死んだ参照は自動的にクリーンアップ）
         self._is_connection_owner = True
 
@@ -915,6 +920,11 @@ class AsyncNanaSQLite:
         """
         await self._ensure_initialized()
         return await self._run_in_executor(self._db.is_cached, key)
+
+    async def get_cache_stats(self) -> dict[str, Any]:
+        """キャッシュ件数を取得。Return the same occupancy counts as NanaSQLite.get_cache_stats()."""
+        await self._ensure_initialized()
+        return await self._run_in_executor(self._db.get_cache_stats)
 
     async def batch_update(self, mapping: dict[str, Any]) -> None:
         """
@@ -1774,6 +1784,7 @@ class AsyncNanaSQLite:
             self._db = None
 
         self._closed = True
+        self._table_parent = None
 
         # 子インスタンスに通知
         for child in self._child_instances:
@@ -1815,6 +1826,7 @@ class AsyncNanaSQLite:
     def _mark_parent_closed(self) -> None:
         """親インスタンスが閉じられた際に呼ばれる"""
         self._closed = True
+        self._table_parent = None
         self._db = None
         # 子がさらに子を持っている場合も再帰的に閉じる
         for child in self._child_instances:
@@ -1852,6 +1864,8 @@ class AsyncNanaSQLite:
         coerce: bool | EllipsisType = _UNSET,
         hooks: list[NanaHook] | None | EllipsisType = _UNSET,
         warn_duplicate_table_instance: bool | EllipsisType = _UNSET,
+        *,
+        ttl_scope: Literal["cache", "database"] | None = None,
     ) -> AsyncNanaSQLite:
         """
         非同期でサブテーブルのAsyncNanaSQLiteインスタンスを取得
@@ -1874,6 +1888,7 @@ class AsyncNanaSQLite:
 
         Args:
             table_name: 取得するサブテーブル名
+            ttl_scope: TTL の失効対象。Override the parent TTL scope for this child only.
             validator: このテーブル用の validkit-py スキーマ。
                        指定しない場合は親インスタンスのスキーマを引き継ぐ。
                        ``None`` を明示的に渡すとバリデーションなしで使用できる。
@@ -1902,6 +1917,7 @@ class AsyncNanaSQLite:
         sub_db = await self._run_in_executor(
             lambda: self._db.table(
                 table_name,
+                ttl_scope=ttl_scope,
                 validator=validator,
                 coerce=coerce,
                 hooks=hooks,
@@ -1947,7 +1963,7 @@ class AsyncNanaSQLite:
         async_sub_db._cache_strategy = self._cache_strategy
         async_sub_db._cache_size = self._cache_size
         async_sub_db._cache_ttl = self._cache_ttl
-        async_sub_db._cache_persistence_ttl = self._cache_persistence_ttl
+        async_sub_db._cache_persistence_ttl = sub_db._cache_persistence_ttl_raw
         # 暗号化関連の設定を親インスタンスから継承する
         async_sub_db._encryption_key = self._encryption_key
         async_sub_db._encryption_mode = self._encryption_mode
@@ -1968,6 +1984,7 @@ class AsyncNanaSQLite:
         async_sub_db._v2_enable_metrics = getattr(self, "_v2_enable_metrics", False)
         # 子インスタンス管理
         async_sub_db._child_instances = weakref.WeakSet()
+        async_sub_db._table_parent = self
         self._child_instances.add(async_sub_db)
 
         # Read-Only Pool は sub-instance では使用しない (シンプルさと後方互換性のため)
@@ -2205,6 +2222,7 @@ class AsyncNanaSQLite:
         except apsw.Error as e:
             raise NanaSQLiteDatabaseError(f"Failed to execute query: {e}", original_error=e) from e
 
+    aget_cache_stats = get_cache_stats
     get = aget
     count_present = acount_present
     put_if_absent = aput_if_absent

@@ -21,7 +21,7 @@ import threading
 import warnings
 import weakref
 from collections.abc import Callable, Iterator, MutableMapping
-from contextlib import nullcontext
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass
 from functools import lru_cache, wraps
 from types import MethodType
@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any, Literal, overload
 
 import apsw
 
-from .cache import MISSING, CacheStrategy, CacheType, create_cache
+from .cache import MISSING, CacheStrategy, CacheType, TTLCache, create_cache
 from .compat import (
     _UNSET,
     IDENTIFIER_PATTERN,
@@ -94,6 +94,23 @@ def _resolve_json_backend(name: str) -> Literal["json", "orjson"]:
     if name == "orjson" and not HAS_ORJSON:
         raise ImportError("json_backend='orjson' requires the optional orjson package")
     return "orjson" if name == "orjson" or (name == "auto" and HAS_ORJSON) else "json"
+
+
+def _resolve_ttl_scope(strategy: CacheType | str, scope: str | None, persistence: bool | None) -> bool:
+    if scope is None:
+        return bool(persistence)
+    if strategy != CacheType.TTL or scope not in ("cache", "database"):
+        raise NanaSQLiteValidationError("ttl_scope must be 'cache' or 'database' with cache_strategy='ttl'")
+    if persistence is not None and persistence != (scope == "database"):
+        raise NanaSQLiteValidationError("ttl_scope conflicts with cache_persistence_ttl")
+    return scope == "database"
+
+
+@dataclass(frozen=True)
+class _Expiry:
+    connection: apsw.Connection
+    version: int
+    digest: bytes
 
 
 def _quote_json_path(path: str) -> str:
@@ -384,6 +401,8 @@ def _coherent_cache(method):
     if method.__name__ == "__getitem__":
         @wraps(method)
         def read(self, key):
+            if self._is_closed or self._parent_closed:
+                self._check_connection()
             if self._cache_consistency == "auto":
                 with self._acquire_lock():
                     self._sync_cache_version()
@@ -465,11 +484,14 @@ class NanaSQLite(MutableMapping):
         v2_config: V2Config | None = None,
         *,
         json_backend: Literal["auto", "json", "orjson"] = "auto",
+        ttl_scope: Literal["cache", "database"] | None = None,
         **kwargs: Any,
     ):
         """
         Args:
             db_path: SQLiteデータベースファイルのパス
+            ttl_scope: TTL の失効対象。"cache" keeps SQLite rows (default), "database"
+                also attempts to delete the unchanged row. Not a durable deadline.
             json_backend: "auto" (default) uses orjson when available, otherwise json.
                 Select "json" for the standard library or "orjson" to require the optional package.
             table: 使用するテーブル名 (デフォルト: "data")
@@ -513,7 +535,7 @@ class NanaSQLite(MutableMapping):
         v2_enable_metrics = kwargs.get("v2_enable_metrics", False)
         cache_size = kwargs.get("cache_size")
         cache_ttl = kwargs.get("cache_ttl")
-        cache_persistence_ttl = kwargs.get("cache_persistence_ttl", False)
+        cache_persistence_ttl = _resolve_ttl_scope(cache_strategy, ttl_scope, kwargs.get("cache_persistence_ttl"))
         warn_duplicate_table_instance = kwargs.get("warn_duplicate_table_instance", True)
         allowed_sql_functions = kwargs.get("allowed_sql_functions")
         forbidden_sql_functions = kwargs.get("forbidden_sql_functions")
@@ -706,19 +728,14 @@ class NanaSQLite(MutableMapping):
                 )
                 warnings.warn(warning_msg, UserWarning, stacklevel=2)
 
-        # Setup Persistence TTL callback if enabled
-        on_expire = None
-        if cache_strategy in (CacheType.TTL, "ttl") and cache_persistence_ttl:
-
-            def _expire_callback(key: str, value: Any) -> None:  # pylint: disable=unused-argument
-                try:
-                    # Use a new or shared connection to delete from DB
-                    # Implementation detail: we need to be careful with locks
-                    self._delete_from_db_on_expire(key)
-                except Exception as e:  # pylint: disable=broad-exception-caught
-                    logger.error("Failed to delete expired key '%s' from DB: %s", key, e)
-
-            on_expire = _expire_callback
+        self._persistent_ttl = cache_strategy == CacheType.TTL and cache_persistence_ttl
+        self._ttl_version: int | None = None
+        # A dispatched expiry may arrive after the replacement itself has
+        # been evicted. Weak values do not retain evicted keys or deadlines.
+        self._ttl_claims: weakref.WeakValueDictionary[str, _Expiry] | None = (
+            weakref.WeakValueDictionary() if self._persistent_ttl else None
+        )
+        on_expire = self._delete_from_db_on_expire if self._persistent_ttl else None
 
         # キャッシュ設定の生値を保持（table() での子インスタンスへの継承に使用）
         self._cache_strategy_raw: CacheType | str = cache_strategy
@@ -774,6 +791,7 @@ class NanaSQLite(MutableMapping):
         self._connection_state: _ConnectionState = kwargs.get("_shared_state") or _ConnectionState()
 
         # 子インスタンスの追跡（リソース管理用）
+        self._table_parent: NanaSQLite | None = None
         self._child_instances = weakref.WeakSet()  # WeakSetによる弱参照追跡（死んだ参照は自動的にクリーンアップ）
         self._is_closed: bool = False  # 接続が閉じられたか
         self._parent_closed: bool = False  # 親接続が閉じられたか
@@ -1009,7 +1027,22 @@ class NanaSQLite(MutableMapping):
                 col_names.append(col.strip().strip('"').strip("'"))
         return col_names
 
-    def _acquire_lock(self) -> threading.RLock | _TimedLockContext:
+    @contextmanager
+    def _ttl_lock(self) -> Iterator[None]:
+        # Sample *before* reading or writing. A foreign commit between SQL
+        # and cache publication must not authorize deleting the newer row.
+        lock = self._lock if self._lock_timeout is None else _TimedLockContext(self._lock, self._lock_timeout)
+        with lock:
+            self._check_connection()
+            previous = self._ttl_version
+            if previous is None:
+                self._ttl_version = self._connection.execute("PRAGMA data_version").fetchone()[0]
+            try:
+                yield
+            finally:
+                self._ttl_version = previous
+
+    def _acquire_lock(self) -> threading.RLock | _TimedLockContext | AbstractContextManager[None]:
         """
         PERF-04: Return an appropriate context manager for lock acquisition.
 
@@ -1020,6 +1053,8 @@ class NanaSQLite(MutableMapping):
 
         Timeout case: returns a ``_TimedLockContext`` instance.
         """
+        if self._persistent_ttl:
+            return self._ttl_lock()
         if self._lock_timeout is None:
             return self._lock  # RLock is a CM: fastest path
         return _TimedLockContext(self._lock, self._lock_timeout)
@@ -1280,6 +1315,7 @@ class NanaSQLite(MutableMapping):
         親インスタンスから呼ばれ、親が閉じられたことをマークする
         """
         self._parent_closed = True
+        self._table_parent = None
         for child in self._child_instances:
             child._mark_parent_closed()
         self._child_instances.clear()
@@ -1394,6 +1430,11 @@ class NanaSQLite(MutableMapping):
 
     def _update_cache_batch(self, values: dict[str, Any]) -> None:
         if self._use_cache_set:
+            if self._persistent_ttl:
+                # SQLite already contains the whole batch. An eviction while
+                # publishing its first key must not expire a later replacement.
+                for key in values:
+                    self._cache.invalidate(key)
             for key, value in values.items():
                 self._update_cache(key, value)
         else:
@@ -1420,10 +1461,33 @@ class NanaSQLite(MutableMapping):
             cursor = self._connection.execute(self._sql_kv_select_keys)
             return [row[0] for row in cursor]
 
+    def _ttl_digest(self, value: Any) -> bytes:
+        # Match the selected codec's conversions. Comparing Python objects
+        # would silently equate 1 and True or follow a mutable caller's edits.
+        if self._json_backend == "orjson":
+            encoded = orjson.dumps(value)
+        else:
+            encoded = json.dumps(value, ensure_ascii=False).encode("utf-8")
+        return hashlib.sha256(encoded).digest()
+
     def _update_cache(self, key: str, value: Any) -> None:
         """キャッシュメモリを同期的に更新（呼び出し元でロック取得推奨）"""
         if self._use_cache_set:
-            self._cache.set(key, value)
+            if self._ttl_version is not None and isinstance(self._cache, TTLCache):
+                try:
+                    claim = _Expiry(self._connection, self._ttl_version, self._ttl_digest(value))
+                except (ValueError, TypeError, OverflowError):
+                    # A custom decoder may yield a value outside this JSON
+                    # codec's domain. Without evidence expire only the cache.
+                    claim = None
+                if self._ttl_claims is not None:
+                    if claim is None:
+                        self._ttl_claims.pop(key, None)
+                    else:
+                        self._ttl_claims[key] = claim
+                self._cache.set(key, value, expiry_data=claim)
+            else:
+                self._cache.set(key, value)
             # PERF-17: skip the hash + set-operation overhead when the absent set
             # is empty — the common case for write-heavy workloads where reads have
             # not yet generated any known-absent entries.
@@ -1768,6 +1832,8 @@ class NanaSQLite(MutableMapping):
         軽量な SELECT 1 ... LIMIT 1 クエリで存在確認を行う。
         値の読み込みは __getitem__ の _ensure_cached に委譲する。
         """
+        if self._is_closed or self._parent_closed:
+            self._check_connection()
         # FAST PATH: already cached
         if not self._lru_mode:
             # PERF-16: direct dict access + try/except is faster than
@@ -1873,16 +1939,30 @@ class NanaSQLite(MutableMapping):
                 self._all_loaded = True
             return values
 
+    def _raw_items(self) -> list[tuple[str, Any]]:
+        """Snapshot stored values for validation hooks before public read conversions."""
+        return list(self._mapping_data().items())
+
     def values(self) -> list:
-        """全値を取得"""
+        """読み取りフック適用後の全値。Return all values after read hooks."""
+        if self._has_hooks:
+            return [value for _, value in self.items()]
         return list(self._mapping_data().values())
 
     def items(self) -> list:
-        """全アイテムを取得"""
-        return list(self._mapping_data().items())
+        """全項目を取得。Apply after_read once per item, like iter_items()."""
+        pairs = self._raw_items()
+        if self._has_hooks:
+            for index, (key, value) in enumerate(pairs):
+                for hook in self._hooks:
+                    value = hook.after_read(self, key, value)
+                pairs[index] = (key, value)
+        return pairs
 
     def get(self, key: str, default: Any = None) -> Any:
         """dict.get(key, default)"""
+        if self._is_closed or self._parent_closed:
+            self._check_connection()
         if not self._lru_mode:
             # PERF-15: same try/except optimisation as __getitem__ (PERF-14).
             try:
@@ -1990,6 +2070,7 @@ class NanaSQLite(MutableMapping):
             >>> results = db.batch_get(["user1", "user2", "user3"])
             >>> print(results)  # {"user1": {...}, "user2": {...}}
         """
+        self._check_connection()
         if not keys:
             return {}
 
@@ -2534,13 +2615,13 @@ class NanaSQLite(MutableMapping):
         # DBから先に削除し、ロックタイムアウト時のキャッシュ不整合を防止
         with self._acquire_lock():
             self._connection.execute(f"DELETE FROM {self._safe_table}")  # nosec
-        self._cache.clear()
-        if not self._lru_mode:
-            self._absent_keys.clear()
-        self._all_loaded = bool(self._memory_first)
+            self.clear_cache()
+            self._all_loaded = bool(self._memory_first)
+            self._invalidate_hook_indexes()
 
     def setdefault(self, key: str, default: Any = None) -> Any:
         """dict.setdefault(key, default)"""
+        self._check_connection()
         if self._ensure_cached(key):
             # PERF-19 / PERF-18: In Unbounded mode, retrieve directly from _data
             # instead of going through the polymorphic _cache.get() dispatch.
@@ -2574,6 +2655,7 @@ class NanaSQLite(MutableMapping):
 
     def load_all(self) -> None:
         """一括読み込み: 全データをメモリに展開"""
+        self._check_connection()
         if not self._all_loaded:
             self._read_all_values()
 
@@ -2584,7 +2666,14 @@ class NanaSQLite(MutableMapping):
         Args:
             key: 特定のキーのみ更新。Noneの場合は全キャッシュをクリアして再読み込み
         """
+        self._check_connection()
         if key is not None:
+            if self._memory_first:
+                # A full cache means an ordinary miss is conclusive. An
+                # explicit refresh must still reload the persisted row.
+                self._prepare_iteration()
+                self._read_from_db(key, cache_result=True)
+                return
             # FAST PATH for performance
             if not self._lru_mode:
                 self._data.pop(key, None)
@@ -2597,10 +2686,44 @@ class NanaSQLite(MutableMapping):
 
     def is_cached(self, key: str) -> bool:
         """キーがキャッシュ済みかどうか"""
+        self._check_connection()
         # FAST PATH for performance
         if not self._lru_mode:
             return key in self._data or key in self._absent_keys
         return self._cache.is_cached(key)
+
+    def get_cache_stats(self) -> dict[str, Any]:
+        """キャッシュの現在の件数。Count live values and known misses, without reading SQLite.
+
+        Returns strategy, capacity, entries, positive_entries, negative_entries,
+        ttl_seconds and ttl_scope. TTL and LRU counting may scan cached entries.
+        The unbounded/FIFO negative cache has a separate limit.
+        """
+        self._check_connection()
+        lock = self._lock if self._lock_timeout is None else _TimedLockContext(self._lock, self._lock_timeout)
+        with lock:
+            scope = None
+            if isinstance(self._cache, TTLCache):
+                positive, negative = self._cache.live_counts()
+                scope = "database" if self._persistent_ttl else "cache"
+            elif self._lru_mode:
+                values = self._data.values()
+                if not isinstance(values, list):
+                    values = tuple(values)
+                negative = sum(value is MISSING for value in values)
+                positive = len(values) - negative
+            else:
+                positive = len(self._data)
+                negative = len(self._absent_keys)
+            return {
+                "strategy": "ttl" if scope else ("lru" if self._lru_mode else "unbounded"),
+                "capacity": self._cache_size_raw,
+                "entries": positive + negative,
+                "positive_entries": positive,
+                "negative_entries": negative,
+                "ttl_seconds": self._cache_ttl_raw if scope else None,
+                "ttl_scope": scope,
+            }
 
     def _batch_old_values(self, keys: Iterator[str]) -> dict[str, Any]:
         """Return existing values for hook callbacks, excluding missing keys."""
@@ -2942,7 +3065,7 @@ class NanaSQLite(MutableMapping):
             self._notify_batch_delete_success(old_values)
 
     def to_dict(self) -> dict:
-        """全データをPython dictとして取得"""
+        """格納値を辞書で取得。Return stored values before after_read conversions."""
         if self._use_cache_set:
             self._check_connection()
             # This read already returns a new dict independent of the cache.
@@ -2959,22 +3082,44 @@ class NanaSQLite(MutableMapping):
 
         DBのデータは削除せず、メモリ上のキャッシュのみ破棄します。
         """
-        self._cache.clear()
+        if self._ttl_claims is not None:
+            with self._lock:
+                self._ttl_claims.clear()
+                self._cache.clear()
+        else:
+            self._cache.clear()
         if not self._lru_mode:
             self._absent_keys.clear()
         self._all_loaded = False
 
-    def _delete_from_db_on_expire(self, key: str) -> None:
-        """有効期限切れ時にDBからデータを削除 (内部用)"""
-        # バックグラウンドの期限切れ削除はユーザー操作と異なり、ロック競合でタイムアウトしても
-        # データが残るだけなので、lock_timeout に関わらずブロッキング取得で確実に削除する
+    def _delete_from_db_on_expire(self, key: str, expired: Any) -> None:
+        """Delete only the observed generation. Missing entries never authorize DELETE."""
+        if not isinstance(expired, _Expiry):
+            return
         with self._lock:
-            if self._is_closed:
+            if self._ttl_claims is None or self._ttl_claims.get(key) is not expired:
                 return
-            try:
-                self._connection.execute(f"DELETE FROM {self._safe_table} WHERE key = ?", (key,))  # nosec
-            except apsw.Error as e:
-                logger.error("SQL error during background expiration for key '%s': %s", key, e)
+            del self._ttl_claims[key]
+            conn = self._connection
+            if self._is_closed or self._parent_closed or conn is not expired.connection:
+                return
+            if not isinstance(self._cache, TTLCache) or not conn.getautocommit() or self._cache.has_entry(key):
+                return
+            row = conn.execute(self._sql_kv_select, (key,)).fetchone()
+            if row is None:
+                return
+            if self._ttl_digest(self._deserialize(row[0])) != expired.digest:
+                return
+            # The version check and byte comparison must be IN the write
+            # statement. A second connection can commit after our SELECT.
+            # Unrelated foreign commits conservatively skip persistent expiry.
+            conn.execute(
+                f"DELETE FROM {self._safe_table} WHERE key = ? AND value IS ? COLLATE BINARY "  # nosec B608
+                "AND ? = (SELECT data_version FROM pragma_data_version)",
+                (key, row[0], expired.version),
+            )
+            if conn.changes():
+                self._invalidate_hook_indexes()
 
     @staticmethod
     def _verify_connection_integrity(connection: apsw.Connection, label: str) -> None:
@@ -3124,6 +3269,12 @@ class NanaSQLite(MutableMapping):
                 except OSError as cleanup_err:
                     logger.warning("Failed to remove temporary backup file %r: %s", temp_path, cleanup_err)
 
+    def _iter_descendants(self) -> Iterator[NanaSQLite]:
+        for child in self._child_instances:
+            if not child._is_closed:
+                yield child
+                yield from child._iter_descendants()
+
     def restore(self, src_path: str) -> None:
         """
         バックアップファイルからデータベースをリストアする
@@ -3174,7 +3325,7 @@ class NanaSQLite(MutableMapping):
                     "Cannot restore while a transaction is in progress. Please commit or rollback first."
                 )
             # ロック内でスナップショットを取得し、table() と競合しないようにする
-            children = list(self._child_instances)
+            children = list(self._iter_descendants())
             tmp_path = None
             source_conn = None
             temp_conn = None
@@ -3337,6 +3488,7 @@ class NanaSQLite(MutableMapping):
             )
 
         self._unregister_table_instance()
+        self._table_parent = None
 
         # 子インスタンスに通知
         for child in self._child_instances:
@@ -4985,6 +5137,8 @@ class NanaSQLite(MutableMapping):
         v2_enable_metrics: bool | EllipsisType = _UNSET,
         memory_first: bool | EllipsisType = _UNSET,
         warn_duplicate_table_instance: bool | EllipsisType = _UNSET,
+        *,
+        ttl_scope: Literal["cache", "database"] | None = None,
     ):
         """
         新しいインスタンスを作成しますが、SQLite接続とロックは共有します。
@@ -4997,7 +5151,8 @@ class NanaSQLite(MutableMapping):
             cache_size: このテーブル用のキャッシュサイズ (デフォルト: 親と同じ)
             cache_ttl: TTL 戦略使用時のキャッシュ有効期限（秒）。省略時は親の設定を継承する。
                        親が非TTLの場合に TTL 戦略を指定する際は必須。
-            cache_persistence_ttl: TTL 戦略使用時に期限切れキーを DB に永続化するか。
+            ttl_scope: "cache" ではキャッシュのみ失効。"database" also attempts to delete the unchanged row.
+            cache_persistence_ttl: TTL 戦略使用時に期限切れキーを DB からも削除するか。
                                    省略時は親の設定を継承する。
             validator: このテーブル用の validkit-py スキーマ。
                        指定しない場合は親インスタンスのスキーマを引き継ぐ。
@@ -5049,7 +5204,10 @@ class NanaSQLite(MutableMapping):
         size = cache_size if cache_size is not None else self._cache_size_raw
         # TTL 戦略の場合は cache_ttl と cache_persistence_ttl も継承する（省略時）
         ttl = cache_ttl if cache_ttl is not None else self._cache_ttl_raw
-        persist_ttl = cache_persistence_ttl if cache_persistence_ttl is not None else self._cache_persistence_ttl_raw
+        persist_ttl = (
+            self._cache_persistence_ttl_raw if cache_persistence_ttl is None and ttl_scope is None
+            else _resolve_ttl_scope(strat, ttl_scope, cache_persistence_ttl)
+        )
         # validator が省略された場合は親のスキーマを継承し、None 明示指定は無効化とする
         # hooksと併用時の多重登録を防ぐため、フック継承を調整する
         if hooks is _UNSET:
@@ -5072,6 +5230,8 @@ class NanaSQLite(MutableMapping):
             self._v2_enable_metrics_raw if v2_enable_metrics is _UNSET else bool(v2_enable_metrics)
         )
         resolved_memory_first = self._memory_first if memory_first is _UNSET else bool(memory_first)
+        if resolved_memory_first and self._v2_engine is None:
+            raise NanaSQLiteValidationError("memory_first on a child requires a parent with a write-back engine")
         resolved_warn_duplicate = (
             self._warn_duplicate_table_instance
             if warn_duplicate_table_instance is _UNSET
@@ -5119,6 +5279,9 @@ class NanaSQLite(MutableMapping):
                 child._is_connection_owner = False
 
             # 子インスタンスを追跡 (WeakSetに直接オブジェクトを追加すると、WeakSetが弱参照を保持する)
+            # Keep the intermediate wrapper alive for db.table("a").table("b").
+            # The reverse link is weak, so closing or dropping the child releases it.
+            child._table_parent = self
             self._child_instances.add(child)
 
         if resolved_warn_duplicate:
