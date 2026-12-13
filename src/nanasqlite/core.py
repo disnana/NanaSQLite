@@ -87,6 +87,14 @@ _BATCH_GET_FULL_PLACEHOLDERS = ",".join("?" for _ in range(_BATCH_GET_CHUNK_SIZE
 _JSON_PATH_STEP = re.compile(r'\.(?:"(?:[^"\\]|\\.)*"|[^".\[][^.\[]*)|\[(?:[0-9]+|#(?:-[0-9]+)?)\]', re.DOTALL)
 
 
+def _resolve_json_backend(name: str) -> Literal["json", "orjson"]:
+    if not isinstance(name, str) or name not in ("auto", "json", "orjson"):
+        raise NanaSQLiteValidationError("json_backend must be 'auto', 'json' or 'orjson'")
+    if name == "orjson" and not HAS_ORJSON:
+        raise ImportError("json_backend='orjson' requires the optional orjson package")
+    return "orjson" if name == "orjson" or (name == "auto" and HAS_ORJSON) else "json"
+
+
 def _quote_json_path(path: str) -> str:
     # SQLite stops walking a path at the first missing member. An invalid suffix
     # can otherwise survive CREATE INDEX and break a later insert or update.
@@ -446,11 +454,15 @@ class NanaSQLite(MutableMapping):
         coerce: bool = False,
         v2_mode: bool = False,
         v2_config: V2Config | None = None,
+        *,
+        json_backend: Literal["auto", "json", "orjson"] = "auto",
         **kwargs: Any,
     ):
         """
         Args:
             db_path: SQLiteデータベースファイルのパス
+            json_backend: "auto" (default) uses orjson when available, otherwise json.
+                Select "json" for the standard library or "orjson" to require the optional package.
             table: 使用するテーブル名 (デフォルト: "data")
             bulk_load: Trueの場合、初期化時に全データをメモリに読み込む
             optimize: Trueの場合、WALモードなど高速化設定を適用
@@ -474,6 +486,8 @@ class NanaSQLite(MutableMapping):
             _shared_connection: 内部用：共有する接続
             _shared_lock: 内部用：共有するロック
         """
+        self._json_backend = _resolve_json_backend(json_backend)
+        self._json_loads = orjson.loads if self._json_backend == "orjson" else json.loads
         self._db_path: str = db_path
         # Extract parameters from kwargs for backward compatibility and internal use
         encryption_key = kwargs.get("encryption_key")
@@ -1007,6 +1021,11 @@ class NanaSQLite(MutableMapping):
         return self is other
 
     @property
+    def json_backend(self) -> Literal["json", "orjson"]:
+        """Return the JSON codec selected at construction, including for child tables."""
+        return self._json_backend
+
+    @property
     def _validator(self) -> Any:
         """後方互換性とテストのためのプロパティ。ValidkitHookからスキーマを返します"""
         for hook in self._hooks:
@@ -1237,8 +1256,7 @@ class NanaSQLite(MutableMapping):
 
     def _serialize(self, value: Any) -> bytes | str:
         """シリアライズ (JSON -> Encryption if enabled)"""
-        # Use fastest available JSON serializer
-        if HAS_ORJSON:
+        if self._json_backend == "orjson":
             # orjson returns bytes
             data = orjson.dumps(value)
             # PERF-29: fast-path for the common no-encryption case: skip the
@@ -1263,17 +1281,13 @@ class NanaSQLite(MutableMapping):
             return nonce + ciphertext
 
         # Fallback: no encryption, no fast-path (should not normally be reached)  # pragma: no cover
-        if HAS_ORJSON:
-            return data.decode("utf-8")
-        return json_str  # type: ignore[return-value]
+        return data.decode("utf-8")
 
     def _deserialize(self, value: bytes | str) -> Any:
         """デシリアライズ (Decryption if enabled -> JSON)"""
         if self._fernet:
             decoded = self._fernet.decrypt(value).decode("utf-8")
-            if HAS_ORJSON:
-                return orjson.loads(decoded)
-            return json.loads(decoded)
+            return self._json_loads(decoded)
 
         if self._aead:
             if not isinstance(value, bytes):
@@ -1286,9 +1300,7 @@ class NanaSQLite(MutableMapping):
                     "AEAD encryption is enabled but received non-bytes data; treating it as an explicitly allowed "
                     "unencrypted legacy value"
                 )
-                if HAS_ORJSON:
-                    return orjson.loads(value)
-                return json.loads(value)
+                return self._json_loads(value)
 
             # Validate minimum size:
             # 12-byte nonce + 16-byte AES-GCM/ChaCha20-Poly1305 auth tag = 28 bytes minimum.
@@ -1311,14 +1323,10 @@ class NanaSQLite(MutableMapping):
                 raise NanaSQLiteDatabaseError(
                     "Failed to decrypt value: authentication tag mismatch or corrupted data"
                 ) from exc
-            if HAS_ORJSON:
-                return orjson.loads(decoded)
-            return json.loads(decoded)
+            return self._json_loads(decoded)
 
         # No encryption path
-        if HAS_ORJSON:
-            return orjson.loads(value)
-        return json.loads(value)
+        return self._json_loads(value)
 
     def _write_to_db(self, key: str, value: Any) -> None:
         """即時書き込み: SQLiteに値を保存"""
@@ -1438,7 +1446,7 @@ class NanaSQLite(MutableMapping):
         with self._acquire_lock():
             version = (
                 self._connection.execute("PRAGMA data_version").fetchone()[0],
-                self._connection.total_changes(),
+                self._connection.totalchanges(),  # Name shared by APSW 3.40 and current versions.
                 self._connection.getautocommit(),
             )
             # Do not reuse transactional cache entries: a shared wrapper may
@@ -1757,7 +1765,7 @@ class NanaSQLite(MutableMapping):
         """Choose the default plaintext parser once, preserving custom and encrypted decoding."""
         decode = self._deserialize
         if self._no_encrypt and getattr(decode, "__func__", None) is NanaSQLite._deserialize:
-            return orjson.loads if HAS_ORJSON else json.loads
+            return self._json_loads
         return decode
 
     def _read_all_values(self) -> dict[str, Any]:
@@ -1893,8 +1901,8 @@ class NanaSQLite(MutableMapping):
         """
         複数のキーを一度に取得（効率的な一括ロード）
 
-        1回の `SELECT IN (...)` クエリで複数のキーをDBから取得する。
-        取得した値は自動的にキャッシュに保存される。
+        キャッシュなどで解決できないキーを分割し、必要な分だけ DB に問い合わせる。
+        取得した値はキャッシュに保存される。同一時点の値が必要なら batch_get_snapshot を使う。
 
         Args:
             keys: 取得するキーのリスト
@@ -2006,6 +2014,104 @@ class NanaSQLite(MutableMapping):
                 results[key] = val
 
         return results
+
+    def batch_get_snapshot(
+        self, keys: list[str], *, require_all: bool = False, chunk_size: int = _BATCH_GET_CHUNK_SIZE
+    ) -> dict[str, Any]:
+        """最初の読み取り時点で確定済みの値を、キャッシュに触れず一括取得する。
+
+        分割しても読み取り時点は共通。欠損キーは省き、JSON null は None として返す。
+        require_all=True では入力順で最初の欠損キーに対して KeyError を送出する。
+        chunk_size は 1〜900。接続の変数上限が小さければ自動的に縮小する。
+        即時書き込みの V1 用で、TTL、フック、既存トランザクションとは併用できない。
+        """
+        return self._read_snapshot(keys, chunk_size, values=True, require_all=require_all)
+
+    def batch_contains_snapshot(
+        self, keys: list[str], *, chunk_size: int = _BATCH_GET_CHUNK_SIZE
+    ) -> dict[str, bool]:
+        """値を読み出したり復号したりせず、各キーの存在を同一時点で判定する。
+
+        欠損は False、JSON null を含む保存済みキーは True。重複は一つにまとめる。
+        制約と chunk_size の扱いは batch_get_snapshot と同じ。
+        """
+        return self._read_snapshot(keys, chunk_size, values=False, require_all=False)
+
+    def _read_snapshot(
+        self, keys: list[str], chunk_size: int, *, values: bool, require_all: bool
+    ) -> dict[str, Any]:
+        # Freeze the request before checking it. A later mutation must not change
+        # subsequent chunks or the order in which missing keys are reported.
+        if not isinstance(keys, list):
+            raise NanaSQLiteValidationError("keys must be a list of strings")
+        requested = tuple(keys)
+        if not all(isinstance(key, str) for key in requested):
+            raise NanaSQLiteValidationError("keys must be a list of strings")
+        if not isinstance(require_all, bool):
+            raise NanaSQLiteValidationError("require_all must be a bool")
+        if isinstance(chunk_size, bool) or not isinstance(chunk_size, int) or not 1 <= chunk_size <= _BATCH_GET_CHUNK_SIZE:
+            raise NanaSQLiteValidationError(f"chunk_size must be an integer in 1..{_BATCH_GET_CHUNK_SIZE}")
+
+        result: dict[str, Any] = {}
+        with self._acquire_lock():
+            self._check_connection()
+            if self._v2_mode or self._memory_first or self._has_hooks:
+                raise NanaSQLiteValidationError("Snapshot reads require immediate V1 writes without hooks")
+            if self._cache_strategy_raw == CacheType.TTL or self._cache_persistence_ttl_raw:
+                raise NanaSQLiteValidationError("Snapshot reads do not support TTL")
+            conn = self._connection
+            if self._in_transaction or not conn.getautocommit() or conn.txn_state() != apsw.SQLITE_TXN_NONE:
+                raise NanaSQLiteTransactionError("Snapshot reads require an idle connection")
+            size = min(chunk_size, conn.limit(apsw.SQLITE_LIMIT_VARIABLE_NUMBER))
+            if size < 1:
+                raise NanaSQLiteValidationError("The connection must allow at least one SQL variable")
+            if not requested:
+                return {}
+
+            # transaction() reserves a writer. DEFERRED starts a read snapshot
+            # only on the first SELECT, without taking the WAL writer slot.
+            columns = "key, value" if values else "key"
+            try:
+                # BEGIN can be interrupted after SQLite disables autocommit.
+                conn.execute("BEGIN DEFERRED")
+                cursor = conn.cursor()
+                try:
+                    for start in range(0, len(requested), size):
+                        chunk = requested[start : start + size]
+                        marks = _BATCH_GET_FULL_PLACEHOLDERS[: 2 * len(chunk) - 1]
+                        sql = f"SELECT {columns} FROM {self._safe_table} WHERE key IN ({marks})"  # nosec B608
+                        cursor.execute(sql, chunk)
+                        if values:
+                            result.update(cursor)
+                        else:
+                            for (key,) in cursor:
+                                result[key] = True
+                finally:
+                    cursor.close()
+            finally:
+                if not conn.getautocommit():
+                    try:
+                        conn.execute("ROLLBACK")
+                    except (apsw.InterruptError, KeyboardInterrupt):
+                        # Retry cleanup once if the interruption left our
+                        # transaction open. The caller still sees the error.
+                        if not conn.getautocommit():
+                            conn.execute("ROLLBACK")
+                        raise
+
+        # Release the reader before running custom decoders or decryption.
+        if not values:
+            for key in requested:
+                result.setdefault(key, False)
+        else:
+            if require_all:
+                for key in requested:
+                    if key not in result:
+                        raise KeyError(key)
+            decode = self._bulk_decoder()
+            for key, raw in result.items():
+                result[key] = decode(raw)
+        return result
 
     def pop(self, key: str, *args) -> Any:
         """dict.pop(key[, default])"""
@@ -4733,6 +4839,7 @@ class NanaSQLite(MutableMapping):
             child = NanaSQLite(
                 self._db_path,
                 table=table_name,
+                json_backend=self._json_backend,
                 cache_strategy=strat,
                 cache_size=size,
                 cache_ttl=ttl,

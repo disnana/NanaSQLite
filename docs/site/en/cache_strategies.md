@@ -79,7 +79,7 @@ val = db.get_fresh("key1")  # Bypass cache, read directly from DB
 When the `lru-dict` package is installed, a C-extension-based fast LRU is automatically used.
 
 ```bash
-pip install nanasqlite[speed]  # Installs lru-dict + orjson
+pip install "nanasqlite[speed]"  # orjson + lru-dict + nanalib
 ```
 
 Speed comparison:
@@ -192,7 +192,7 @@ value = db.get_fresh("key1")
 
 ### Batch Operations and Cache
 
-Batch operations automatically update the cache as well:
+The usual batch operations update the cache automatically.
 
 ```python
 # Batch update (cache updated simultaneously)
@@ -204,6 +204,8 @@ results = db.batch_get(["k1", "k2", "k3"])
 # Batch delete (removes from cache too)
 db.batch_delete(["k1", "k2"])
 ```
+
+In 1.8.0rc1, [snapshot reads](./snapshot_reads.md) leave both cached values and cached absences untouched. Use `get_fresh()` or `refresh()` to update the cache after an external write.
 
 ## Cache Usage with Async
 

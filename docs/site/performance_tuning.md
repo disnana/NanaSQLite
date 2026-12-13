@@ -58,19 +58,16 @@ NanaSQLiteは、メモリ使用量と速度のバランスを最適化するた�
 - **使用方法**: `cache_strategy=CacheType.LRU, cache_size=1000` のように指定します。
 - **メリット**: メモリ使用量を一定に保つことができます。
 
-### ⚡ 高速化オプション: `orjson` + `lru-dict`
+### 1.8.0rc1 の LRU と JSON の性能
 
-JSON のシリアライズ・デシリアライズを高速化するために **orjson** を活用します。
-
-- **orjson**: 標準 `json` モジュールと比較して **3~5倍高速** です。
-- **lru-dict**: C拡張で実装された超高速な LRU データ構造。
+`[speed]` で `orjson`、`lru-dict`、`nanalib` が入ります。`CacheType.LRU` の指定時は `lru-dict` があればそれを使い、なければ `OrderedDict` を使います。キャッシュのヒット時とミス時を分けて測定してください。
 
 ```bash
-# クォート推奨（Zsh等のシェル対策）
-pip install "nanasqlite[speed]"
+# 高速化用の依存関係付きリリース候補
+python -m pip install "nanasqlite[speed]==1.8.0rc1"
 ```
 
-インストールされている場合、NanaSQLite は自動的にこれらを検知して使用します。未インストールの場合は標準ライブラリ（`json`, `OrderedDict`）へフォールバックします。
+既定の `json_backend="auto"` では、`orjson` があればそれを使い、なければ標準の `json` を使います。比較する場合は両者を明示的に切り替え、`db.json_backend` を記録し、実データで読み書きの時間と保存サイズを再測定してください。型変換の例とセキュリティ勧告は [JSON バックエンドの選択](./json_compatibility.md)にあります。
 
 ### 3. TTLキャッシュ (`CacheType.TTL`)
 **v1.3.1で導入**されました。データの有効期限を設定し、古いデータを自動的に無効化します。

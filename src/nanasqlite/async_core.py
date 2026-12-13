@@ -32,7 +32,7 @@ import weakref
 from collections.abc import AsyncIterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from typing import Any
+from typing import Any, Literal
 
 import apsw
 
@@ -40,9 +40,7 @@ from .cache import CacheType
 from .compat import (
     HAS_ORJSON as HAS_ORJSON,  # noqa: F401
 )
-from .compat import (
-    HAS_VALIDKIT as HAS_VALIDKIT,  # noqa: F401
-)
+from .compat import HAS_VALIDKIT as HAS_VALIDKIT
 from .compat import (
     EllipsisType as EllipsisType,  # noqa: F401
 )
@@ -50,11 +48,13 @@ from .compat import (
     validkit_validate as validkit_validate,  # noqa: F401
 )
 from .core import (
+    _BATCH_GET_CHUNK_SIZE,
     _UNSET,
     IDENTIFIER_PATTERN,
     NanaSQLite,
     V2Config,
     _is_read_sql,
+    _resolve_json_backend,
 )
 from .exceptions import NanaSQLiteClosedError, NanaSQLiteDatabaseError
 from .protocols import NanaHook
@@ -131,11 +131,15 @@ class AsyncNanaSQLite:
         coerce: bool = False,
         v2_mode: bool = False,
         v2_config: V2Config | None = None,
+        *,
+        json_backend: Literal["auto", "json", "orjson"] = "auto",
         **kwargs: Any,
     ) -> None:
         """
         Args:
             db_path: SQLiteデータベースファイルのパス
+            json_backend: "auto" (default) uses orjson when available, otherwise json.
+                Select "json" for the standard library or "orjson" to require the optional package.
             table: 使用するテーブル名 (デフォルト: "data")
             bulk_load: Trueの場合、初期化時に全データをメモリに読み込む
             optimize: Trueの場合、WALモードなど高速化設定を適用
@@ -156,6 +160,13 @@ class AsyncNanaSQLite:
             v2_config: V2エンジンの構成オブジェクト
             **kwargs: その他の設定項目のための可変引数 (allowed_sql_functions, cache_ttl 等)
         """
+        self._json_backend = _resolve_json_backend(json_backend)
+        # Match the sync constructor before allocating the executor or deferring I/O.
+        if validator is not None and not HAS_VALIDKIT:
+            raise ImportError(
+                "The 'validkit-py' library is required for validation. "
+                "Install it with: pip install nanasqlite[validation]"
+            )
         # Extract parameters from kwargs for backward compatibility and internal use
         thread_name_prefix = kwargs.get("thread_name_prefix", "AsyncNanaSQLite")
         cache_strategy = kwargs.get("cache_strategy", CacheType.UNBOUNDED)
@@ -262,6 +273,11 @@ class AsyncNanaSQLite:
         self._init_lock: asyncio.Lock | None = None
 
     @property
+    def json_backend(self) -> Literal["json", "orjson"]:
+        """Return the JSON codec selected at construction, including for child tables."""
+        return self._json_backend
+
+    @property
     def _validator(self) -> Any:
         """後方互換性とテストのためのプロパティ"""
         if self._db is not None:
@@ -351,6 +367,7 @@ class AsyncNanaSQLite:
                 lambda: NanaSQLite(
                     self._db_path,
                     table=self._table,
+                    json_backend=self._json_backend,
                     bulk_load=self._bulk_load,
                     optimize=self._optimize,
                     cache_size_mb=self._cache_size_mb,
@@ -991,6 +1008,28 @@ class AsyncNanaSQLite:
         if cache_hit:
             return results
         return await self._run_in_executor(self._db.batch_get, keys)
+
+    async def abatch_get_snapshot(
+        self, keys: list[str], *, require_all: bool = False, chunk_size: int = _BATCH_GET_CHUNK_SIZE
+    ) -> dict[str, Any]:
+        """batch_get_snapshot と同じ読み取りを一つのワーカーで行う。
+
+        キャンセルしても実行中の処理は終了まで接続と実行枠を利用できる。
+        """
+        # The caller may reuse the list while waiting for admission or after cancellation.
+        keys = list.copy(keys) if isinstance(keys, list) else keys
+        await self._ensure_initialized()
+        read = functools.partial(self._db.batch_get_snapshot, require_all=require_all, chunk_size=chunk_size)
+        return await self._run_in_executor(read, keys)
+
+    async def abatch_contains_snapshot(
+        self, keys: list[str], *, chunk_size: int = _BATCH_GET_CHUNK_SIZE
+    ) -> dict[str, bool]:
+        """batch_contains_snapshot と同じ存在判定を一つのワーカーで行う。"""
+        keys = list.copy(keys) if isinstance(keys, list) else keys
+        await self._ensure_initialized()
+        read = functools.partial(self._db.batch_contains_snapshot, chunk_size=chunk_size)
+        return await self._run_in_executor(read, keys)
 
     # ==================== Async Pydantic Support ====================
 
@@ -1737,6 +1776,7 @@ class AsyncNanaSQLite:
         async_sub_db: AsyncNanaSQLite = object.__new__(AsyncNanaSQLite)
         async_sub_db._db_path = self._db_path
         async_sub_db._table = table_name
+        async_sub_db._json_backend = sub_db.json_backend
         async_sub_db._bulk_load = self._bulk_load
         async_sub_db._optimize = self._optimize
         async_sub_db._cache_size_mb = self._cache_size_mb

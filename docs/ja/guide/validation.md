@@ -3,7 +3,7 @@
 [validkit-py](https://github.com/disnana/Validkit) と組み合わせることで、NanaSQLite は SQLite に書き込む前にすべての値をスキーマ検証できます。
 
 ::: tip 推奨
-v1.5.0 以降、より柔軟な **[Ultimate Hooks](./hooks)** が導入されました。独自のバリデーションロジックや Pydantic との統合が必要な場合は、Ultimate Hooks の使用を検討してください。
+v1.5.0 以降、より柔軟な **[Ultimate Hooks](./hooks.md)** が導入されました。独自のバリデーションロジックや Pydantic との統合が必要な場合は、Ultimate Hooks の使用を検討してください。
 :::
 
 このガイドでは、最近追加された `validator` / `coerce` 機能の実践的な使い方をまとめます。パラメータの完全な仕様は [NanaSQLite API ドキュメント](../api/nanasqlite.md) を参照してください。
@@ -19,11 +19,19 @@ v1.5.0 以降、より柔軟な **[Ultimate Hooks](./hooks)** が導入されま
 
 ## インストール
 
-バリデーション機能を有効にするには、extra 付きでインストールします。
+入力検証を有効にするには、利用する版に合わせて次のいずれかを実行します。
 
 ```bash
-pip install nanasqlite[validation]
+# 安定版
+python -m pip install "nanasqlite[validation]"
+
+# リリース候補
+python -m pip install "nanasqlite[validation]==1.8.0rc1"
 ```
+
+zsh などでは `pip install nanasqlite[validation]` の角括弧がファイル名のパターンとして解釈されることがあります。上の例のように引用符で囲んでください。
+
+`validator` に `None` 以外を指定すると、作成時に `validkit-py` が使えるかを確認します。1.8.0rc1 では `AsyncNanaSQLite` も同期版と同じく、利用できなければ最初の操作を待たずに `ImportError` を送出します。既定の `validator=None` では追加のインストールは不要です。
 
 実行時には、オプション依存が利用可能かどうかを確認できます。
 

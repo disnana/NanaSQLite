@@ -18,9 +18,11 @@ A step-by-step guide to learning NanaSQLite from basics to advanced features.
 # Basic installation
 pip install nanasqlite
 
-# Recommended: with performance boosters (quotes recommended for some shells)
+# Optional packages including orjson and lru-dict
 pip install "nanasqlite[speed]"
 ```
+
+The commands above install the stable release. To try the [new features and options in the 1.8.0rc1 release candidate](./changelog.md), run `python -m pip install "nanasqlite==1.8.0rc1"` in a fresh virtual environment.
 
 ## Learning path
 
@@ -126,7 +128,7 @@ with NanaSQLite("tutorial.db") as db:
 ```
 
 ::: warning Note
-NanaSQLite automatically serializes complex Python objects to JSON.
+In 1.8.0rc1, select `json_backend="json"` to use standard `json` and convert types such as `datetime` before writing. The default `"auto"` uses `orjson` when available. See [choosing a JSON backend](./json_compatibility.md).
 :::
 
 ## Lesson 3: Dictionary Operations
@@ -223,22 +225,20 @@ with NanaSQLite("tutorial.db", bulk_load=True) as db:
 
 ### Batch Operations
 
-```python
-with NanaSQLite("tutorial.db") as db:
-    # ❌ Slow: Individual inserts
-    for i in range(1000):
-        db[f"item_{i}"] = {"value": i}
-    
-    # ✅ Fast: Batch insert (10-100x faster)
-    data = {f"item_{i}": {"value": i} for i in range(1000)}
-    db.batch_update(data)
-    
-    # Batch delete
-    keys_to_delete = [f"item_{i}" for i in range(500)]
-    db.batch_delete(keys_to_delete)
-```
+Save related changes together with `batch_update()`. Larger batches can reduce commit overhead while increasing memory use and the time other writers wait.
 
-**Performance Tip:** For 100+ operations, always use batch methods.
+Use `batch_get()` for repeated cached reads. For a price and currency that must agree, use [snapshot reads](./snapshot_reads.md) in 1.8.0rc1. Here `chunk_size=1` splits the SQL queries while preserving one snapshot.
+
+```python
+from nanasqlite import NanaSQLite
+
+with NanaSQLite(":memory:") as db:
+    db.batch_update({"price": 120, "currency": "JPY"})
+    quote = db.batch_get_snapshot(["price", "currency"], require_all=True, chunk_size=1)
+    assert quote == {"price": 120, "currency": "JPY"}
+    assert db.batch_contains_snapshot(["price", "discount"]) == {"price": True, "discount": False}
+    db.batch_delete(["price", "currency"])
+```
 
 ## Lesson 5: Working with Pydantic Models
 
@@ -413,9 +413,9 @@ with NanaSQLite("app.db",
     db["session_123"] = {"user_id": 42}
 ```
 
-### Maximizing Performance
+### Optional LRU packages
 
-By installing `orjson` and `lru-dict`, you can significantly accelerate both JSON serialization and cache operations.
+`[speed]` installs `orjson`, `lru-dict` and `nanalib`. LRU caches can use `lru-dict`. The default JSON backend will use `orjson` when importable.
 
 ```bash
 pip install "nanasqlite[speed]"
@@ -462,14 +462,14 @@ db = NanaSQLite("secure.db",
 
 ## Lesson 12: Installation Options
 
-NanaSQLite provides "Extra" installation options so you can install only the dependencies you need.
+Choose the extras you need. `[speed]`, `[all]` and `[dev]` include `orjson`. Check the [security advisories and backend options](./json_compatibility.md) when deciding which backend to use.
 
 | Option | Includes | Primary Use Case |
 | :--- | :--- | :--- |
-| `[speed]` | `orjson`, `lru-dict` | Maximizing performance |
+| `[speed]` | `orjson`, `lru-dict`, `nanalib` | Using the C extension for LRU |
 | `[encryption]` | `cryptography` | Enabling data encryption features |
-| `[all]` | All of the above | Enabling all runtime features |
-| `[dev]` | `pytest`, `ruff`, `mypy`, etc. | Developing or testing NanaSQLite itself |
+| `[all]` | `orjson`, `lru-dict`, `cryptography`, `validkit-py`, `pydantic`, `google-re2` | Installing LRU, encryption and validation support together |
+| `[dev]` | `orjson`, `pytest`, `ruff`, `mypy`, etc. | Developing or testing NanaSQLite itself |
 
 ```bash
 # Remember to use quotes to prevent shell interpretation of brackets

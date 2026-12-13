@@ -115,6 +115,8 @@ async with AsyncNanaSQLite("mydata.db") as db:
     )
 ```
 
+Use `asyncio.gather()` for independent reads. To read related keys at one SQLite snapshot in 1.8.0rc1, use `await db.abatch_get_snapshot(keys)`. For presence alone use `await db.abatch_contains_snapshot(keys)`. See [snapshot reads](./snapshot_reads.md) for limits and cancellation behavior.
+
 ## Web Framework Usage
 
 ### FastAPI Example

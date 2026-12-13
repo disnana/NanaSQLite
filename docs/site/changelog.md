@@ -4,6 +4,31 @@ outline: [2, 3]
 
 # 更新履歴
 
+### [1.8.0rc1] - 2026-12-13
+
+**リリース候補**。安定版と分けて試すには、新しい仮想環境で `python -m pip install "nanasqlite==1.8.0rc1"` を実行してください。
+
+#### 1.7.1 からの変更点
+
+| 機能 | 同期 / 非同期 | オプションと動作 |
+| --- | --- | --- |
+| [同じ時点の値を一括取得](/snapshot_reads.md) | `batch_get_snapshot()` / `abatch_get_snapshot()` | `require_all=False` は存在するキーだけを返します。`True` は入力順で最初の欠損に `KeyError` を送出します。 |
+| [同じ時点で存在確認](/snapshot_reads.md) | `batch_contains_snapshot()` / `abatch_contains_snapshot()` | 復号やデコードを省き、重複をまとめてキーごとに真偽値を返します。保存した `null` は `True` です。 |
+| SQL の分割 | 両スナップショット API | `chunk_size` は 1〜900 の整数（既定 900）。接続の変数上限が小さい場合はその上限まで自動で縮小します。 |
+| [JSON の処理系を選択](/json_compatibility.md) | `NanaSQLite` / `AsyncNanaSQLite` | `json_backend="auto"`（既定）は従来どおり `orjson` をインポートできれば使い、なければ標準の `json` を使います。`"json"` と `"orjson"` に固定できます。 |
+
+- `require_all`、`chunk_size`、`json_backend` はキーワード専用です。読み取り専用の `db.json_backend` で選択結果を確認できます。`table()` の子テーブルも選択を継承します。指定した `"orjson"` が利用できなければ `ImportError`、指定値が不正なら `NanaSQLiteValidationError` が発生します。
+- スナップショットの読み取り時点は、分割数にかかわらず 1 回の呼び出しで最初に SQL がデータを読んだ時点です。非同期版はコルーチンの実行開始時にキーをコピーし、受付待ち中のリスト変更の影響を受けません。
+
+#### 修正と移行時の注意
+
+- `validator` に `None` 以外を指定して `validkit-py` が未導入の場合、`AsyncNanaSQLite` は初回操作を待たず、同期版と同じく作成時に `ImportError` を送出します。[導入方法](/validation_guide.md)
+- APSW 3.40 で `cache_consistency="auto"` の変更検知時に `AttributeError` が発生する問題を修正しました。既定は引き続き `"manual"` です。
+- スナップショットの開始直後や終了処理中に一度だけ中断が入っても、読み取りトランザクションを解放して例外を返します。後続の書き込みは通常どおり自動コミットされます。
+- 従来の `batch_get()` はキャッシュを使います。新 API はキャッシュを参照・更新しません。v1 の即時保存専用です。v2、`memory_first`、TTL、フックには対応しません。同じ接続で開始済みのトランザクションを終了し、読み取り中のカーソルは先に閉じてください。
+- JSON の処理系を変えても既存データは自動変換されません。切り替え前に DB のコピーで日時、大きな整数、非有限数などの読み書きを確認してください。暗号化済みの値には従来と同じ方式と鍵が必要です。
+- `[speed]`・`[dev]`・`[all]` は引き続き `orjson` を含みます。利用中の版と以下の勧告を照合し、更新時は互換性を再検証してください。[PYSEC-2026-4403](https://osv.dev/vulnerability/PYSEC-2026-4403) · [PYSEC-2026-4404](https://osv.dev/vulnerability/PYSEC-2026-4404) · [PYSEC-2026-4405](https://osv.dev/vulnerability/PYSEC-2026-4405) · [PYSEC-2026-4406](https://osv.dev/vulnerability/PYSEC-2026-4406)
+
 ### [1.7.1] - 2026-12-09
 
 - `batch_update_partial()` は、行間検証が必要な場合にだけ受理済み行の辞書をコピーします。フックがない場合や行単位の検証だけの場合は、このコピーを省きます。

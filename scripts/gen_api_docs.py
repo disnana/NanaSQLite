@@ -8,6 +8,16 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 import nanasqlite  # noqa: F401  # imported for side effects / inspection
 
+# The hand-written references provide localized examples for these methods.
+BATCH_READ_METHODS = (
+    "batch_get",
+    "batch_get_snapshot",
+    "batch_contains_snapshot",
+    "abatch_get",
+    "abatch_get_snapshot",
+    "abatch_contains_snapshot",
+)
+
 METHOD_GROUPS = {
     "Constructor": ["__init__"],
     "Core Methods": ["close", "table"],
@@ -34,7 +44,7 @@ METHOD_GROUPS = {
         "load_all",
         "refresh",
         "get_fresh",
-        "batch_get",
+        *BATCH_READ_METHODS,
         "batch_update",
         "batch_update_partial",
         "batch_delete",
@@ -107,12 +117,11 @@ def extract_lang(text, lang="ja"):
             continue
 
         # Example blocks
-        if clean.startswith(">>>") or clean.startswith("..."):
-            result_lines.append(line)
-            continue
-
-        # Technical terms/inline code
-        if "`" in line:
+        if clean.startswith((">>>", "...")):
+            if lang == "en" and re.search(r"#.*[ぁ-んァ-ヶー一-龠]", line):
+                line = line.split("#", 1)[0].rstrip()
+                if line.strip() in (">>>", "..."):
+                    continue
             result_lines.append(line)
             continue
 
@@ -120,10 +129,10 @@ def extract_lang(text, lang="ja"):
         is_arg = bool(re.match(r"^(\s*[-*]?\s*)([\w_]+:)", line))
 
         if lang == "ja":
-            if has_ja or is_arg or not clean:
+            if has_ja or is_arg or "`" in line:
                 result_lines.append(line)
         else:  # en mode
-            if not has_ja or not clean:
+            if not has_ja:
                 result_lines.append(line)
 
     return "\n".join(result_lines).strip()
@@ -242,8 +251,9 @@ def format_docstring(doc, lang="ja", sig=None):
             if p_name == "self":
                 continue
 
-            p_desc = parsed_args.get(p_name, "")
-            p_type = get_type_name(p_param.annotation)
+            # A literal pipe splits a Markdown table even inside inline code.
+            p_desc = parsed_args.get(p_name, "").replace("|", r"\|")
+            p_type = get_type_name(p_param.annotation).replace("|", r"\|")
             p_type_text = f"`{p_type}`" if p_type != "Any" else ""
 
             # If no description in docstring, we still list the argument if it has a type
@@ -316,8 +326,19 @@ def clean_signature(sig_str):
     return s
 
 
+def localized_api_docs(name, lang, is_async):
+    """Reuse the localized GitHub API description below the first Python block."""
+    filename = "async_nanasqlite.md" if is_async else "nanasqlite.md"
+    reference = Path(__file__).parent.parent / "docs" / lang / "api" / filename
+    text = reference.read_text(encoding="utf-8")
+    match = re.search(rf"^### `{name}`\n\n```python\n.*?\n```\n(.*?)(?=^### |^---$|\Z)", text, re.M | re.S)
+    if not match:
+        raise ValueError(f"Missing API description for {name} in {reference}")
+    return match.group(1).strip().replace("](../../site/", "](/") + "\n"
+
+
 def generate_class_md(cls_obj, title, description="", lang="ja"):
-    md = f"# {title}\n\n"
+    md = f"---\noutline: [2, 3]\n---\n\n# {title}\n\n"
     if description:
         md += f"{description}\n\n"
 
@@ -331,9 +352,9 @@ def generate_class_md(cls_obj, title, description="", lang="ja"):
     md += f"## {cls_obj.__name__}\n\n"
     md += f"```python\nclass {cls_obj.__name__}{clean_signature(str(sig))}\n```\n\n"
 
-    # Merge class docstring and __init__ docstring
-    full_doc = (cls_obj.__doc__ or "") + "\n\n" + (cls_obj.__init__.__doc__ or "")
-    md += format_docstring(full_doc, lang, sig) + "\n\n"
+    # The localized references also describe options passed via **kwargs.
+    is_async = cls_obj.__name__ == "AsyncNanaSQLite"
+    md += localized_api_docs("__init__", lang, is_async) + "\n"
     md += "---\n\n"
 
     members = inspect.getmembers(cls_obj, predicate=lambda x: inspect.isfunction(x) or inspect.ismethod(x))
@@ -378,6 +399,10 @@ def generate_class_md(cls_obj, title, description="", lang="ja"):
         group_title = GROUP_HEADERS[group][lang]
         md += f"## {group_title}\n\n"
 
+        if group == "Constructor" and isinstance(getattr(cls_obj, "json_backend", None), property):
+            md += "### `json_backend`\n\n```python\ndb.json_backend\n```\n\n"
+            md += localized_api_docs("json_backend", lang, is_async) + "\n---\n\n"
+
         for name, method in methods_in_group:
             if name == "__init__":
                 continue  # Skip init as we show it at class level
@@ -389,8 +414,12 @@ def generate_class_md(cls_obj, title, description="", lang="ja"):
                 sig = sig.replace(parameters=params[1:])
 
             md += f"### `{name}`\n\n"
-            md += f"```python\ndef {name}{clean_signature(str(sig))}\n```\n\n"
-            doc = format_docstring(method.__doc__, lang, sig)
+            prefix = "async " if inspect.iscoroutinefunction(method) or inspect.isasyncgenfunction(method) else ""
+            md += f"```python\n{prefix}def {name}{clean_signature(str(sig))}\n```\n\n"
+            if name in BATCH_READ_METHODS or name == "table":
+                doc = localized_api_docs(name, lang, is_async)
+            else:
+                doc = format_docstring(method.__doc__, lang, sig)
             if doc:
                 md += doc + "\n\n"
             md += "---\n\n"

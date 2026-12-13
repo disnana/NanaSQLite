@@ -181,7 +181,7 @@ db["key3"] = "value3"  # Auto commit
 
 ### Transaction Mode
 
-NanaSQLite uses `BEGIN IMMEDIATE`, which:
+`begin_transaction()` issues `BEGIN IMMEDIATE`. This has three effects.
 
 - Acquires write lock when transaction begins
 - Allows reads from other processes

@@ -58,6 +58,9 @@ SQLに関連する新しいメソッドを追加する場合は、必ず `_valid
 
 ## 🚀 Release Flow / リリースフロー
 
-1. Update version in `pyproject.toml` and `src/nanasqlite/__init__.py`.
-2. Update `CHANGELOG.md` (Bilingual).
-3. Ensure 100% test pass rate across all platforms via GitHub Actions.
+1. 開発ブランチで `src/nanasqlite/__init__.py` の `__version__` を変更します。`pyproject.toml` はこの値を動的に参照します。
+2. 日英の README と CHANGELOG、`docs/ja`、`docs/en`、サイトのガイドを更新します。`python scripts/gen_api_docs.py` で日英の API と変更履歴を再生成し、`docs/site` で `npm install` と `npm run build` を実行します。
+3. 対応 Python と各 OS の CI を確認します。`python -m build` で配布物を作り、空の仮想環境で wheel をインストールして、オプション未導入時の動作も確認します。
+4. `main` の CI は PyPI にないバージョンを自動公開します。RC の検証中は開発ブランチで作業し、公開する段階でマージします。
+
+Update `__version__` on a development branch. The build reads it dynamically. Update both languages, regenerate the API and changelog with `python scripts/gen_api_docs.py`, then run `npm install` and `npm run build` in `docs/site`. Check the CI matrix, build with `python -m build` and test the wheel without optional dependencies in a fresh environment. A successful workflow on `main` can publish a new version to PyPI, including an RC.

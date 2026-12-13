@@ -8,42 +8,56 @@
 
 **A dict-like SQLite wrapper with instant persistence and intelligent caching.**
 
-Available since v1.6.1: persistence diagnostics, bounded async admission, streaming reads,
-and opt-in automatic cache consistency. [English guide](docs/site/en/operations.md) /
-[日本語ガイド](docs/site/operations.md).
-
 [English](#english) | [日本語](#日本語)
 
 ---
 
 ## English
 
+### What changed since 1.7.1
+
+**1.8.0rc1 is a release candidate dated 2026-12-13.** Existing calls keep their defaults.
+
+| Task | API or fix | Options and behavior |
+| --- | --- | --- |
+| [Read related values together](docs/site/en/snapshot_reads.md) | `batch_get_snapshot()` / `abatch_get_snapshot()` | `require_all=False` skips missing keys. `True` raises `KeyError` for the first one. |
+| [Check presence only](docs/site/en/snapshot_reads.md) | `batch_contains_snapshot()` / `abatch_contains_snapshot()` | One boolean per distinct key. Both snapshot APIs accept `chunk_size=900` (1–900). |
+| [Choose a JSON backend](docs/site/en/json_compatibility.md) | `json_backend` on both constructors | `"auto"` (default), `"json"` or `"orjson"`. Check `db.json_backend` for the backend in use. |
+| [Validate async writes](docs/site/en/validation_guide.md) | Earlier `ImportError` | If you supply a validator, install `[validation]` before creating the async client. |
+| [Detect changes on APSW 3.40](docs/site/en/operations.md) | Fixed an `AttributeError` | `cache_consistency="auto"` works on 3.40. The default remains `"manual"`. |
+
+Snapshots require idle v1 connections with immediate persistence, without TTL or hooks. Keep `batch_get()` for cached reads. [Full changelog and upgrade notes](CHANGELOG.md#english)
+
 ### 🚀 Features
 
 - **Dict-like Interface**: Use familiar `db["key"] = value` syntax
-- **Instant Persistence**: All writes are immediately saved to SQLite
+- **Instant Persistence**: Writes go directly to SQLite in the default mode
 - **Smart Caching**: Lazy load (on-access) or bulk load (all at once)
 - **Nested Structures**: Full support for nested dicts and lists (up to 30+ levels)
-- **High Performance**: WAL mode, mmap, and batch operations for maximum speed
+- **Performance options**: WAL mode, mmap, and batch operations
 - **Security & Stability (v1.2.0)**: SQL validation, ReDoS protection, and strict connection management
 - **Zero Configuration**: Works out of the box with sensible defaults
 
 ### 📦 Installation
 
-```bash
-pip install nanasqlite
-```
+Choose one command in a fresh virtual environment. Pin the release candidate to try the new APIs.
 
-Optional installation extras:
+| Version | PyPI installation |
+| --- | --- |
+| Stable | `python -m pip install nanasqlite` |
+| Release candidate | `python -m pip install "nanasqlite==1.8.0rc1"` |
+| Release candidate with the speed extra | `python -m pip install "nanasqlite[speed]==1.8.0rc1"` |
+
+For other extras, add `==1.8.0rc1` after the closing bracket to select the candidate.
 
 ```bash
-# Performance boosters (orjson + lru-dict)
+# Optional dependencies (orjson, lru-dict, nanalib)
 pip install "nanasqlite[speed]"
 
 # Enable encryption features (AES-GCM/ChaCha20/Fernet)
 pip install "nanasqlite[encryption]"
 
-# Install all optional runtime features
+# orjson, LRU, encryption, validation, Pydantic and RE2
 pip install "nanasqlite[all]"
 
 # Development tools (pytest, ruff, mypy, tox, etc.)
@@ -53,6 +67,17 @@ pip install -e ".[dev]"
 uv sync --group spec
 tox -e spec
 ```
+
+**Choosing a JSON backend.** Both sync and async constructors keep `json_backend="auto"` by default. This selects `orjson` when importable, otherwise standard `json`. Set `"json"` to use the standard library or `"orjson"` to require the optional package.
+
+```python
+from nanasqlite import NanaSQLite
+
+with NanaSQLite(":memory:", json_backend="json") as db:
+    assert db.json_backend == "json"
+```
+
+The `[speed]`, `[dev]` and `[all]` extras include `orjson`. Check [the advisories and compatibility guide](docs/site/en/json_compatibility.md) against your installed version and retest after updates.
 
 ### ⚡ Quick Start
 
@@ -72,6 +97,7 @@ db.close()
 # Reopen later - data is still there!
 db = NanaSQLite("mydata.db")
 print(db["user"]["name"])  # 'Nana'
+db.close()
 ```
 
 ### 🔧 Advanced Usage
@@ -83,6 +109,7 @@ db = NanaSQLite("mydata.db", bulk_load=True)
 # Batch operations for high-speed reads/writes
 db.batch_update({"k1": "v1", "k2": "v2"})
 results = db.batch_get(["k1", "k2"])
+db.close()
 
 # Context manager support
 with NanaSQLite("mydata.db") as db:
@@ -99,6 +126,21 @@ with NanaSQLite("mydata.db") as db:
 
 Results are ordered by key. Booleans are distinct from numbers. `None` matches both JSON null and an absent field. For boolean-heavy searches or text that looks like a JSON container, `include_type=True` stores the JSON type in the index at extra write and storage cost. With v2 buffered writes, call `db.flush(wait=True, check_errors=True)` before searching for pending changes.
 
+### Snapshot reads
+
+Use `batch_get()` for repeated lookups. To get related values at one point in time, use `batch_get_snapshot()`. All queries share the same SQLite snapshot. It leaves the application cache untouched.
+
+```python
+from nanasqlite import NanaSQLite
+
+with NanaSQLite("mydata.db") as db:
+    db.batch_update({"price": 120, "currency": "JPY"})
+    quote = db.batch_get_snapshot(["price", "currency"], require_all=True)
+    print(quote["price"], quote["currency"])  # 120 JPY
+```
+
+Set `require_all=True` to raise `KeyError` for a missing key. Use `batch_contains_snapshot(keys)` when you only need to know which keys exist. Both methods require immediate persistence. See [snapshot reads](docs/site/en/snapshot_reads.md) for the async example, unsupported settings and when to use `cache_consistency="auto"`.
+
 ### 📚 Documentation
 
 - **[Official Documentation Website ↗](https://nanasqlite.disnana.com/)** (Best Experience)
@@ -106,7 +148,8 @@ Results are ordered by key. Booleans are distinct from numbers. `None` matches b
 - [API Reference (Sync)](https://nanasqlite.disnana.com/en/api_sync)
 - [API Reference (Async)](https://nanasqlite.disnana.com/en/api_async)
 - [Benchmark Trends 📊](https://nanasqlite.disnana.com/dev/bench/)
-- [Migration Guide (v1.1.x to v1.2.0)](MIGRATION_GUIDE.md)
+- [Changelog](CHANGELOG.md#english)
+- [Migration Guide (v1.1.x to v1.2.0)](guides/MIGRATION_GUIDE.md)
 
 ### ✨ v1.5.x New Features (Ultimate Hooks)
 
@@ -171,8 +214,8 @@ db.backup("snapshot.db")
 
 ### ✨ v1.3.x New Features
 
-- **Advanced Cache Strategies**: LRU and TTL support. [Learn more](https://nanasqlite.disnana.com/en/guide#lesson-10-cache-strategies)
-- **Data Encryption**: Secure storage with AES-GCM (default), ChaCha20, or Fernet. [Learn more](https://nanasqlite.disnana.com/en/guide#lesson-11-encryption)
+- **Advanced Cache Strategies**: LRU and TTL support. [Learn more](https://nanasqlite.disnana.com/en/cache_strategies)
+- **Data Encryption**: Secure storage with AES-GCM (default), ChaCha20, or Fernet. [Learn more](https://nanasqlite.disnana.com/en/encryption_guide)
 - **Persistence TTL**: Self-expiring data for sessions and temporary storage.
 - **Lock Timeout** (v1.3.4b1): Raise `NanaSQLiteLockError` if the lock is held too long, preventing indefinite hangs in multi-threaded apps.
 - **Backup & Restore** (v1.3.4b1): Online backup via APSW's SQLite backup API and one-call restore from any backup file.
@@ -221,7 +264,7 @@ db.close()
 # Accessing sub_db now raises NanaSQLiteClosedError for safety!
 ```
 
-**[Read Secure Development Guide ↗](https://nanasqlite.disnana.com/en/guide#_2-security-v1-2-0-)**
+**[Read Secure Development Guide ↗](https://nanasqlite.disnana.com/en/best_practices#security-guidelines)**
 
 ### ✨ v1.1.0 New Features
 
@@ -254,7 +297,7 @@ with db.transaction():
     db["key2"] = "value2"
 ```
 
-**[Explore Multi-table & Transactions ↗](https://nanasqlite.disnana.com/en/guide#_4-transactions-multi-table)**
+**[Explore Transactions ↗](https://nanasqlite.disnana.com/en/transaction_guide)**
 
 ### ✨ v1.0.3+ Legacy Features
 
@@ -273,38 +316,52 @@ db.sql_insert("users", {"name": "Alice", "age": 25})
 
 ---
 
----
-
----
-
 ## 日本語
+
+### 1.7.1 からの変更点
+
+**1.8.0rc1 は 2026-12-13 のリリース候補です。** 既存の呼び出しの既定動作は変わりません。
+
+| 目的 | API・修正 | オプションと動作 |
+| --- | --- | --- |
+| [関連する値を同じ時点で読む](docs/site/snapshot_reads.md) | `batch_get_snapshot()` / `abatch_get_snapshot()` | 既定の `require_all=False` は欠損を省略。`True` で最初の欠損に `KeyError`。 |
+| [存在だけを調べる](docs/site/snapshot_reads.md) | `batch_contains_snapshot()` / `abatch_contains_snapshot()` | 重複をまとめてキーごとに真偽値を返す。両 API とも `chunk_size=900`（1〜900）。 |
+| [JSON の処理系を選ぶ](docs/site/json_compatibility.md) | 同期・非同期共通の `json_backend` | `"auto"`（既定）、`"json"`、`"orjson"`。`db.json_backend` で選択結果を確認。 |
+| [非同期の入力検証](docs/site/validation_guide.md) | 依存不足を作成時に検出 | `validator` を使う場合は `[validation]` が必要。未導入なら作成時に `ImportError`。 |
+| [APSW 3.40 で変更を検知する](docs/site/operations.md) | `AttributeError` を修正 | `cache_consistency="auto"` が 3.40 でも動作。既定は `"manual"`。 |
+
+スナップショットは v1 の即時保存で、TTL・フックを使わず、同じ接続のトランザクションを終了してから利用します。キャッシュを使う場合は従来の `batch_get()` が適しています。[変更履歴と移行時の注意](CHANGELOG.md#日本語)
 
 ### 🚀 特徴
 
 - **dict風インターフェース**: おなじみの `db["key"] = value` 構文で操作
-- **即時永続化**: 書き込みは即座にSQLiteに保存
+- **即時永続化**: 既定のモードでは書き込みをその場で SQLite に保存
 - **スマートキャッシュ**: 遅延ロード（アクセス時）または一括ロード（起動時）
 - **ネスト構造対応**: 30階層以上のネストしたdict/listをサポート
-- **高性能**: WALモード、mmap、バッチ操作で最高速度を実現
+- **性能の調整**: WAL モード、mmap、バッチ操作を利用可能
 - **セキュリティと安定性 (v1.2.0)**: SQL検証、ReDoS対策、厳格な接続管理を導入
 - **設定不要**: 合理的なデフォルト設定でそのまま動作
 
 ### 📦 インストール
 
-```bash
-pip install nanasqlite
-```
+新しい仮想環境で、次のいずれかを実行してください。新機能を試す場合はリリース候補の版を指定します。
 
-オプション機能付きのインストール:
+| バージョン | PyPI からのインストール |
+| --- | --- |
+| 安定版 | `python -m pip install nanasqlite` |
+| リリース候補 | `python -m pip install "nanasqlite==1.8.0rc1"` |
+| 高速化用の依存関係を含むリリース候補 | `python -m pip install "nanasqlite[speed]==1.8.0rc1"` |
+
+ほかのオプションでも、リリース候補を選ぶには閉じ括弧 `]` の直後に `==1.8.0rc1` を付けます。
 
 ```bash
-# 高速化オプション（orjson + lru-dict）
+# 高速化オプション（orjson、lru-dict、nanalib）
 pip install "nanasqlite[speed]"
 
 # 暗号化機能（AES-GCM/ChaCha20/Fernet）
 pip install "nanasqlite[encryption]"
 
-# すべてのランタイム用オプションを一括インストール
+# orjson・LRU・暗号化・検証・Pydantic・RE2 を一括インストール
 pip install "nanasqlite[all]"
 
 # 開発用ツール（pytest, ruff, mypy, tox等）
@@ -314,6 +371,17 @@ pip install -e ".[dev]"
 uv sync --group spec
 tox -e spec
 ```
+
+**JSON バックエンドの選択**　同期・非同期とも既定の `json_backend="auto"` は `orjson` をインポートできればそれを使い、なければ標準の `json` を使います。標準に固定するには `"json"`、`orjson` を必須にするには `"orjson"` を指定します。
+
+```python
+from nanasqlite import NanaSQLite
+
+with NanaSQLite(":memory:", json_backend="json") as db:
+    assert db.json_backend == "json"
+```
+
+`[speed]`・`[dev]`・`[all]` は引き続き `orjson` を含みます。[セキュリティ勧告と互換性ガイド](docs/site/json_compatibility.md)で利用中の版を確認し、更新時には再検証してください。
 
 ### ⚡ クイックスタート
 
@@ -333,6 +401,7 @@ db.close()
 # 後で再度開いても、データはそのまま！
 db = NanaSQLite("mydata.db")
 print(db["user"]["name"])  # 'Nana'
+db.close()
 ```
 
 ### 🔧 高度な使い方
@@ -344,6 +413,7 @@ db = NanaSQLite("mydata.db", bulk_load=True)
 # バッチ操作で高速な読み書き
 db.batch_update({"k1": "v1", "k2": "v2"})
 results = db.batch_get(["k1", "k2"])
+db.close()
 
 # コンテキストマネージャ対応
 with NanaSQLite("mydata.db") as db:
@@ -360,6 +430,21 @@ with NanaSQLite("mydata.db") as db:
 
 結果はキー順です。真偽値と数値は区別し、`None` は JSON の null とフィールド未設定の両方に一致します。真偽値や JSON の配列・オブジェクトに似た文字列を頻繁に検索する場合は、`include_type=True` で型も索引に保存できます。その分、書き込み時間と容量が増えます。v2 の保存待ちの変更を検索する場合は、先に `db.flush(wait=True, check_errors=True)` を呼びます。
 
+### スナップショット読み取り
+
+繰り返しの参照には `batch_get()` が便利です。価格と通貨のように値を同じ時点に揃えたいときは、`batch_get_snapshot()` を使います。複数のクエリに分かれても SQLite の読み取り時点は同じで、アプリケーションのキャッシュはそのままです。
+
+```python
+from nanasqlite import NanaSQLite
+
+with NanaSQLite("mydata.db") as db:
+    db.batch_update({"price": 120, "currency": "JPY"})
+    quote = db.batch_get_snapshot(["price", "currency"], require_all=True)
+    print(quote["price"], quote["currency"])  # 120 JPY
+```
+
+`require_all=True` を指定すると欠損時に `KeyError` になります。存在だけを知りたいときは `batch_contains_snapshot(keys)` で確認できます。どちらも即時保存が必要です。非同期の例、非対応の設定、`cache_consistency="auto"` との使い分けは[スナップショット読み取り](docs/site/snapshot_reads.md)を参照してください。
+
 ### 📚 ドキュメント
 
 - **[公式サイト ↗](https://nanasqlite.disnana.com/)** (推奨)
@@ -367,7 +452,8 @@ with NanaSQLite("mydata.db") as db:
 - [APIリファレンス (同期)](https://nanasqlite.disnana.com/api_sync)
 - [APIリファレンス (非同期)](https://nanasqlite.disnana.com/api_async)
 - [ベンチマーク履歴 📊](https://nanasqlite.disnana.com/dev/bench/)
-- [移行ガイド (v1.1.x から v1.2.0)](MIGRATION_GUIDE.md)
+- [変更履歴](CHANGELOG.md#日本語)
+- [移行ガイド (v1.1.x から v1.2.0)](guides/MIGRATION_GUIDE.md)
 
 ### ✨ v1.5.x 新機能 (Ultimate Hooks)
 
@@ -433,8 +519,8 @@ db.backup("snapshot.db")
 
 ### ✨ v1.3.x 新機能
 
-- **キャッシュ戦略**: LRU / TTL サポート ([ドキュメント](https://nanasqlite.disnana.com/guide#lesson-10-キャッシュ戦略))
-- **データ暗号化**: AES-GCM / ChaCha20 / Fernet ([ドキュメント](https://nanasqlite.disnana.com/guide#lesson-11-暗号化))
+- **キャッシュ戦略**: LRU / TTL サポート ([ドキュメント](https://nanasqlite.disnana.com/cache_strategies))
+- **データ暗号化**: AES-GCM / ChaCha20 / Fernet ([ドキュメント](https://nanasqlite.disnana.com/encryption_guide))
 - **永続化 TTL**: SQLite上のデータの自動消去。
 - **ロックタイムアウト** (v1.3.4b1): ロックが一定時間内に取得できない場合に `NanaSQLiteLockError` を送出。マルチスレッドでのハング防止に最適。
 - **バックアップ / リストア** (v1.3.4b1): APSW の SQLite バックアップ API によるオンラインバックアップと、一発でのリストアをサポート。
@@ -478,7 +564,7 @@ db.close()
 # 無効化されたインスタンスへのアクセスは NanaSQLiteClosedError を送出します。
 ```
 
-**[セキュリティ詳細を見る ↗](https://nanasqlite.disnana.com/guide#_2-強力なセキュリティ-v1-2-0-)**
+**[セキュリティ詳細を見る ↗](https://nanasqlite.disnana.com/best_practices#セキュリティガイドライン)**
 
 ### ✨ v1.1.0 新機能
 
@@ -527,7 +613,7 @@ with db.transaction():
     db["key2"] = "value2"
 ```
 
-**[マルチテーブルと非同期を詳しく ↗](https://nanasqlite.disnana.com/guide#_4-トランザクションとマルチテーブル)**
+**[トランザクションの使い方を詳しく ↗](https://nanasqlite.disnana.com/transaction_guide)**
 
 ### ✨ v1.0.3+ レガシー機能
 

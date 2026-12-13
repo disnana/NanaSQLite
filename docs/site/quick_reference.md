@@ -1,36 +1,28 @@
 # クイックリファレンス
 
-NanaSQLiteの主要な機能を素早く確認するためのチートシートです。
+NanaSQLite の主要な操作と設定を紹介します。[1.8.0rc1 の変更点と移行時の注意](./changelog.md)も参照してください。
 
 ## クラス: NanaSQLite
 
 ```python
-class NanaSQLite(db_path: str, table: str = "data", bulk_load: bool = False,
-                 optimize: bool = True, cache_size_mb: int = 64,
-                 strict_sql_validation: bool = True,
-                 allowed_sql_functions: list[str] | None = None,
-                 forbidden_sql_functions: list[str] | None = None,
-                 max_clause_length: int | None = 1000,
-                 cache_strategy: CacheType = CacheType.UNBOUNDED,
-                 cache_size: int | None = None,
-                 cache_ttl: float | None = None,
-                 cache_persistence_ttl: bool = False,
-                 encryption_key: bytes | str | None = None,
-                 encryption_mode: str = "AES-GCM",
-                 validator: Any = None,
-                 coerce: bool = False,
-                 hooks: list[NanaHook] | None = None,
-                 v2_mode: bool = False,
-                 v2_config: V2Config | None = None,
-                 flush_mode: str = "immediate",
-                 flush_interval: float = 3.0,
-                 flush_count: int = 100,
-                 v2_chunk_size: int = 1000,
-                 v2_max_dlq_size: int | None = 1000,
-                 v2_enable_metrics: bool = False)
+class NanaSQLite(
+    db_path: str,
+    table: str = "data",
+    bulk_load: bool = False,
+    optimize: bool = True,
+    cache_size_mb: int = 64,
+    strict_sql_validation: bool = True,
+    validator: Any | None = None,
+    coerce: bool = False,
+    v2_mode: bool = False,
+    v2_config: V2Config | None = None,
+    *,
+    json_backend: Literal["auto", "json", "orjson"] = "auto",
+    **kwargs: Any,
+)
 ```
 
-SQLiteの永続化をdict形式のインターフェースで提供するラッパークラス。
+`json_backend` はキーワード専用です。下記のうち署名にない項目（`cache_consistency` など）は `**kwargs` にキーワード引数として渡します。
 
 ### コンストラクタ引数
 
@@ -38,6 +30,8 @@ SQLiteの永続化をdict形式のインターフェースで提供するラッ�
 |-----------|------|---------|-------------|
 | `db_path` | `str` | *必須* | SQLite データベースファイルへのパス |
 | `table` | `str` | `"data"` | ストレージに使用するテーブル名 |
+| `json_backend` | `str` | `"auto"` | `orjson` を利用できればそれを使い、なければ標準の `json` を使います。`"json"` と `"orjson"` を指定でき、結果は [`db.json_backend`](./json_compatibility.md) で確認できます（1.8.0rc1）。 |
+| `cache_consistency` | `str` | `"manual"` | 即時保存で別接続の変更を検知するには [`"auto"`](./operations.md) を使用 |
 | `bulk_load` | `bool` | `False` | 初期化時に全データをメモリにロード |
 | `optimize` | `bool` | `True` | パフォーマンス最適化を適用 |
 | `cache_size_mb` | `int` | `64` | SQLiteのキャッシュサイズ (MB) |
@@ -49,8 +43,8 @@ SQLiteの永続化をdict形式のインターフェースで提供するラッ�
 | `cache_size` | `int` | `None` | LRU等のキャッシュ最大件数 |
 | `cache_ttl` | `float`| `None` | TTLキャッシュ時の有効期限（秒） |
 | `cache_persistence_ttl`| `bool` | `False` | 失効時にSQLiteからも削除するか |
-| `encryption_key` | `str/bytes`| `None` | 暗号化キー。指定時のみデータベースが暗号化されます (v1.3.1+) |
-| `encryption_mode`| `str` | `"AES-GCM"`| `AES-GCM`, `ChaCha20`, `Fernet` から選択 |
+| `encryption_key` | `str/bytes`| `None` | 暗号化キー。指定時に KVS の値を暗号化します (v1.3.1+) |
+| `encryption_mode`| `str` | `"aes-gcm"` | `"aes-gcm"`, `"chacha20"`, `"fernet"` から選択 |
 | `validator` | `Any` | `None` | validkit-pyのスキーマ。書き込み時のバリデーション用 (v1.3.4b2+) |
 | `coerce` | `bool` | `False` | バリデーション後に変換済みの値で書き込むか |
 | `hooks` | `list` | `None` | 読み書きをインターセプトするフック。Pydantic統合などに使用。(v1.5.0+) |
@@ -60,7 +54,7 @@ SQLiteの永続化をdict形式のインターフェースで提供するラッ�
 | `flush_interval` | `float` | `3.0` | `time` モード時のフラッシュ間隔（秒） |
 | `flush_count` | `int` | `100` | `count` モード時のフラッシュ閾値 |
 | `v2_chunk_size` | `int` | `1000` | v2フラッシュ時のトランザクション最大件数 |
-| `v2_max_dlq_size` | `int | None` | `1000` | DLQ の最大保持件数。None で無制限 |
+| `v2_max_dlq_size` | `int \| None` | `1000` | DLQ の最大保持件数。None で無制限 |
 | `v2_enable_metrics` | `bool` | `False` | v2エンジンのフラッシュメトリクスを収集する |
 
 ### 使用例
@@ -249,7 +243,7 @@ assert len(db) == 0
 
 ```python
 db.load_all()
-# 以降の読み取りはすべてメモリから行われます
+# 通常の参照でキャッシュがヒットすればメモリから取得
 ```
 
 ---
@@ -342,9 +336,19 @@ config_db["theme"] = "dark"
 
 ## 一括操作 (Batch Operations)
 
+### 複数キーの読み取り
+
+| 同期 | 非同期 | 用途 |
+| --- | --- | --- |
+| `batch_get(keys)` | `await db.abatch_get(keys)` | キャッシュを使った繰り返しの参照 |
+| `batch_get_snapshot(keys, require_all=True)` | `await db.abatch_get_snapshot(keys, require_all=True)` | 関連するキーを同時点で取得し、欠損時は `KeyError` を送出 |
+| `batch_contains_snapshot(keys)` | `await db.abatch_contains_snapshot(keys)` | 値をデコードせず、キーごとに有無を真偽値で取得 |
+
+1.8.0rc1 の[スナップショット読み取り](./snapshot_reads.md)は v1 の即時保存が対象です。既定の `require_all=False` では欠損キーを省きます。両メソッドとも `chunk_size`（1〜900、既定 900）を指定できます。
+
 ### `batch_update(mapping: dict) -> None`
 
-トランザクション内で一括書き込みを行います。個別書き込みより10〜100倍高速です。
+即時保存では複数の更新を 1 トランザクションにまとめます。
 
 バリデーターが設定されている場合、全値を事前検証し、1件でも失敗すると全件が拒否されます（アトミック動作）。
 

@@ -18,9 +18,11 @@ outline: false
 # 基本インストール
 pip install nanasqlite
 
-# 推奨：高速化オプション付き（Zsh等のシェルではクォート推奨）
+# orjson や lru-dict を含む追加パッケージ
 pip install "nanasqlite[speed]"
 ```
+
+上記は安定版の手順です。[リリース候補 1.8.0rc1 の新機能とオプション](./changelog.md)を試すには、新しい仮想環境で `python -m pip install "nanasqlite==1.8.0rc1"` を実行してください。
 
 ## 学習パス
 
@@ -44,7 +46,7 @@ pip install "nanasqlite[speed]"
   </a>
 </div>
 
-## レッスン1: 最初のデータベース
+## レッスン1: 最初のデータベース {#レッスン1-最初のデータベース}
 
 ### データベースの作成
 
@@ -126,7 +128,7 @@ with NanaSQLite("tutorial.db") as db:
 ```
 
 ::: warning 注意
-NanaSQLiteは複雑なPythonオブジェクトを自動的にJSONにシリアライズします。
+1.8.0rc1 では `json_backend="json"` で標準の `json` を選べます。その場合は `datetime` などを保存前に変換してください。既定の `"auto"` は `orjson` があればそれを使います。詳細は [JSON バックエンドの選択](./json_compatibility.md)を参照してください。
 :::
 
 ## レッスン3: 辞書操作
@@ -223,22 +225,20 @@ with NanaSQLite("tutorial.db", bulk_load=True) as db:
 
 ### バッチ操作
 
-```python
-with NanaSQLite("tutorial.db") as db:
-    # ❌ 遅い: 個別の挿入
-    for i in range(1000):
-        db[f"item_{i}"] = {"value": i}
-    
-    # ✅ 速い: バッチ挿入（10-100倍高速）
-    data = {f"item_{i}": {"value": i} for i in range(1000)}
-    db.batch_update(data)
-    
-    # バッチ削除
-    keys_to_delete = [f"item_{i}" for i in range(500)]
-    db.batch_delete(keys_to_delete)
-```
+一緒に変更する値は `batch_update()` でまとめて保存します。バッチを大きくするほどコミット回数は減りますが、書き込み中の待ち時間やメモリ使用量は増え得ます。
 
-**パフォーマンスのヒント:** 100以上の操作には、常にバッチメソッドを使用しましょう。
+繰り返しの参照には `batch_get()` を使います。価格と通貨を同じ時点で読みたい場合は、1.8.0rc1 の[スナップショット読み取り](./snapshot_reads.md)を使います。例では `chunk_size=1` で SQL を分けても一つの読み取り時点を保ちます。
+
+```python
+from nanasqlite import NanaSQLite
+
+with NanaSQLite(":memory:") as db:
+    db.batch_update({"price": 120, "currency": "JPY"})
+    quote = db.batch_get_snapshot(["price", "currency"], require_all=True, chunk_size=1)
+    assert quote == {"price": 120, "currency": "JPY"}
+    assert db.batch_contains_snapshot(["price", "discount"]) == {"price": True, "discount": False}
+    db.batch_delete(["price", "currency"])
+```
 
 ## レッスン5: Pydanticモデルの使用
 
@@ -357,7 +357,7 @@ cache_db["temp_data"] = {"expires": "2024-12-31"}
 db.close()
 ```
 
-## レッスン9: 非同期の使用（上級）
+## レッスン9: 非同期の使用（上級） {#レッスン9-非同期の使用上級}
 
 FastAPIなどの非同期フレームワーク向け:
 
@@ -415,9 +415,9 @@ with NanaSQLite("app.db",
     db["session_123"] = {"user_id": 42}
 ```
 
-### パフォーマンスの最大化
+### LRU の追加パッケージ
 
-`orjson` と `lru-dict` を導入することで、シリアライズとキャッシュ操作の両方を劇的に高速化できます。
+`[speed]` で `orjson`、`lru-dict`、`nanalib` を導入します。LRU で `lru-dict` を利用でき、JSON の読み書きは既定で `orjson` を利用できます。
 
 ```bash
 pip install "nanasqlite[speed]"
@@ -464,14 +464,14 @@ db = NanaSQLite("secure.db",
 
 ## レッスン 12: インストールオプション
 
-NanaSQLite は、用途に合わせて必要な依存関係のみをインストールできるように「Extra」機能を提供しています。
+用途に合う追加パッケージを選べます。`[speed]`・`[all]`・`[dev]` は `orjson` を含みます。[勧告とバックエンドの選び方](./json_compatibility.md)も確認してください。
 
 | オプション名 | 内容 | 主な用途 |
 | :--- | :--- | :--- |
-| `[speed]` | `orjson`, `lru-dict` | パフォーマンスを最大化したい場合 |
+| `[speed]` | `orjson`, `lru-dict`, `nanalib` | C 拡張の LRU を利用する場合 |
 | `[encryption]` | `cryptography` | 暗号化機能を使用したい場合 |
-| `[all]` | 上記すべて | すべての機能を利用したい場合 |
-| `[dev]` | `pytest`, `ruff`, `mypy` 等 | NanaSQLite自体の開発やテストを行う場合 |
+| `[all]` | `orjson`, `lru-dict`, `cryptography`, `validkit-py`, `pydantic`, `google-re2` | 暗号化や検証などを一括で利用する場合 |
+| `[dev]` | `orjson`, `pytest`, `ruff`, `mypy` 等 | NanaSQLite自体の開発やテストを行う場合 |
 
 ```bash
 # Zsh などのシェルでは角括弧を解釈させないためにクォートが必要です

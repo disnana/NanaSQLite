@@ -3,7 +3,7 @@
 Use NanaSQLite with [validkit-py](https://github.com/disnana/Validkit) when you want every write to match a schema before it reaches SQLite.
 
 ::: tip Recommendation
-Starting with v1.5.0, more flexible **[Ultimate Hooks](./hooks)** have been introduced. Consider using Ultimate Hooks if you need custom validation logic or integration with Pydantic.
+Starting with v1.5.0, more flexible **[Ultimate Hooks](./hooks.md)** have been introduced. Consider using Ultimate Hooks if you need custom validation logic or integration with Pydantic.
 :::
 
 This guide focuses on the practical setup and usage patterns for the recent `validator` / `coerce` support. For the full parameter reference, see the [NanaSQLite API docs](../api/nanasqlite.md).
@@ -19,11 +19,19 @@ Validation is useful when you want to:
 
 ## Installation
 
-Install NanaSQLite with the validation extra:
+Choose one command to install NanaSQLite with the validation extra.
 
 ```bash
-pip install nanasqlite[validation]
+# Stable release
+python -m pip install "nanasqlite[validation]"
+
+# Release candidate
+python -m pip install "nanasqlite[validation]==1.8.0rc1"
 ```
+
+In shells such as zsh, `pip install nanasqlite[validation]` can treat the brackets as a filename pattern. Keep the quotes shown above.
+
+When you pass a non-`None` `validator`, both clients check for `validkit-py` at construction. In 1.8.0rc1, `AsyncNanaSQLite` also raises `ImportError` immediately if the package is unavailable. You can omit the extra when using `validator=None`.
 
 You can check whether the optional dependency is available at runtime:
 

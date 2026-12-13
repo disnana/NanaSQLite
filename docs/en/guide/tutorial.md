@@ -14,6 +14,8 @@ A step-by-step guide to learning NanaSQLite from basics to advanced features.
 pip install nanasqlite
 ```
 
+The command above installs the stable release. To try the [new features and options in the 1.8.0rc1 release candidate](../../../CHANGELOG.md#english), run `python -m pip install "nanasqlite==1.8.0rc1"` in a fresh virtual environment.
+
 ## Learning path
 
 You do not need to read every feature first. Start with lessons 1–3 to learn the dictionary interface, then move to error handling, async use, and backups as needed.
@@ -99,7 +101,7 @@ with NanaSQLite("tutorial.db") as db:
     db["dict"] = {"nested": {"deeply": {"value": 123}}}
 ```
 
-**Note:** NanaSQLite automatically serializes complex Python objects to JSON.
+**Note:** In 1.8.0rc1, select `json_backend="json"` to use standard `json` and convert types such as `datetime` before writing. The default `"auto"` uses `orjson` when available. See [choosing a JSON backend](../../site/en/json_compatibility.md).
 
 ## Lesson 3: Dictionary Operations
 
@@ -195,22 +197,20 @@ with NanaSQLite("tutorial.db", bulk_load=True) as db:
 
 ### Batch Operations
 
-```python
-with NanaSQLite("tutorial.db") as db:
-    # ❌ Slow: Individual inserts
-    for i in range(1000):
-        db[f"item_{i}"] = {"value": i}
-    
-    # ✅ Fast: Batch insert (10-100x faster)
-    data = {f"item_{i}": {"value": i} for i in range(1000)}
-    db.batch_update(data)
-    
-    # Batch delete
-    keys_to_delete = [f"item_{i}" for i in range(500)]
-    db.batch_delete(keys_to_delete)
-```
+Save related changes together with `batch_update()`. Larger batches can reduce commit overhead while increasing memory use and the time other writers wait.
 
-**Performance Tip:** For 100+ operations, always use batch methods.
+Use `batch_get()` for repeated cached reads. For a price and currency that must agree, use [snapshot reads](../../site/en/snapshot_reads.md) in 1.8.0rc1. Here `chunk_size=1` splits the SQL queries while preserving one snapshot.
+
+```python
+from nanasqlite import NanaSQLite
+
+with NanaSQLite(":memory:") as db:
+    db.batch_update({"price": 120, "currency": "JPY"})
+    quote = db.batch_get_snapshot(["price", "currency"], require_all=True, chunk_size=1)
+    assert quote == {"price": 120, "currency": "JPY"}
+    assert db.batch_contains_snapshot(["price", "discount"]) == {"price": True, "discount": False}
+    db.batch_delete(["price", "currency"])
+```
 
 ## Lesson 5: Working with Pydantic Models
 

@@ -18,25 +18,33 @@ SQLiteを使用した、dict互換のラッパーです。即時永続化とイ�
 ### `__init__`
 
 ```python
-def __init__(self, db_path: str, table: str = "data", bulk_load: bool = False,
-             optimize: bool = True, cache_size_mb: int = 64,
-             strict_sql_validation: bool = True,
-             allowed_sql_functions: list[str] | None = None,
-             forbidden_sql_functions: list[str] | None = None,
-             max_clause_length: int | None = 1000,
-             lock_timeout: float | None = None,
-             validator: Any | None = None,
-             coerce: bool = False,
-             memory_first: bool = False,
-             memory_flush_interval: float = 5.0)
+def __init__(
+    self,
+    db_path: str,
+    table: str = "data",
+    bulk_load: bool = False,
+    optimize: bool = True,
+    cache_size_mb: int = 64,
+    strict_sql_validation: bool = True,
+    validator: Any | None = None,
+    coerce: bool = False,
+    v2_mode: bool = False,
+    v2_config: V2Config | None = None,
+    *,
+    json_backend: Literal["auto", "json", "orjson"] = "auto",
+    **kwargs: Any,
+)
 ```
 
 NanaSQLiteデータベース接続を初期化します。
+
+`json_backend` はキーワード専用です。下記のうち署名にない項目（`lock_timeout` など）は `**kwargs` にキーワード引数として渡します。
 
 **パラメータ:**
 
 - `db_path` (str): SQLiteデータベースファイルのパス。
 - `table` (str, 任意): ストレージに使用するテーブル名。デフォルトは `"data"`。
+- `json_backend`（キーワード専用、1.8.0rc1）— 既定の `"auto"` は `orjson` をインポートできればそれを使い、なければ標準の `json` を使います。`"json"` と `"orjson"` を明示できます。
 - `bulk_load` (bool, 任意): `True` の場合、初期化時に全データをメモリに読み込みます。高速な読み込みが必要な小規模データセット向け。デフォルトは `False`。
 - `optimize` (bool, 任意): `True` の場合、WALモードやメモリマップドI/Oなどの最適化を適用します。デフォルトは `True`。
 - `cache_size_mb` (int, 任意): SQLiteキャッシュサイズ（MB）。デフォルトは `64`。
@@ -50,6 +58,14 @@ NanaSQLiteデータベース接続を初期化します。
   **重要**: 型変換が実際に行われるためには、スキーマの各フィールドバリデーターに `.coerce()` を呼び出す必要があります（例: `v.int().coerce()`）。フィールドに `.coerce()` がない場合、型が一致しない値は `coerce=True` が設定されていてもバリデーションエラーになります。このパラメータは「変換済みの値を保存するか」を制御するだけです。`validator` が設定されている場合のみ有効。デフォルトは `False`。(v1.3.4b2以降)
 - `memory_first` (bool, 任意): CRUD 速度特化のメモリ優先モードを有効化します。KVS 全体をメモリへ読み込み、CRUD 操作をメモリ上で処理し、変更差分を v2 エンジンでバックグラウンドフラッシュします。デフォルトの無制限キャッシュが必要で、シングルプロセス専用です。デフォルトは `False`。(v1.5.7以降)
 - `memory_flush_interval` (float, 任意): `memory_first=True` の差分フラッシュ間隔（秒）。デフォルトは `5.0`。(v1.5.7以降)
+
+### `json_backend`
+
+```python
+db.json_backend
+```
+
+**読み取り専用（1.8.0rc1）**。選択された `"json"` または `"orjson"` を返します。`table()` で作った子テーブルも親の選択を継承します。`HAS_ORJSON` はインポート可否だけを示します。作成時に指定した `"orjson"` を利用できない場合は `ImportError`、無効な指定なら `NanaSQLiteValidationError` が発生します。標準の `json` の使用例とセキュリティ勧告は [JSON バックエンドの選択](../../site/json_compatibility.md)を参照してください。
 
 ---
 
@@ -258,7 +274,35 @@ def get_fresh(self, key: str, default: Any = None) -> Any
 def batch_get(self, keys: list[str]) -> dict[str, Any]
 ```
 
-複数のキーを1回のクエリで効率的に取得します。
+キャッシュを優先し、不足分をまとめて取得します。1 回の呼び出しでも異なる時点の値が混ざる場合があります。
+
+### `batch_get_snapshot`
+
+```python
+def batch_get_snapshot(self, keys: list[str], *, require_all: bool = False, chunk_size: int = 900) -> dict[str, Any]
+```
+
+**1.8.0rc1（リリース候補）**。SQL が複数に分かれても、最初の読み取り時点の値を返します。アプリケーションのキャッシュは参照も更新もしません。結果の辞書には存在するキーだけが 1 回ずつ入ります。キーの順序は保証されません。保存した JSON の `null` は `None` になります。`require_all=True` を指定すると、入力順で最初の欠損キーに対して `KeyError` が発生します。`chunk_size`（1〜900 の整数）でクエリごとのキー数を制限できます。
+
+```python
+quote = db.batch_get_snapshot(["price", "currency"], require_all=True)
+```
+
+v1 の即時保存を使い、同じ接続でのトランザクションとカーソルの読み取りを終了してから呼び出してください。対応する設定、例外、使用例は[スナップショット読み取り](../../site/snapshot_reads.md)を参照してください。
+
+### `batch_contains_snapshot`
+
+```python
+def batch_contains_snapshot(self, keys: list[str], *, chunk_size: int = 900) -> dict[str, bool]
+```
+
+**1.8.0rc1（リリース候補）**。値のデコードとキャッシュ操作を省き、同じ読み取り時点でのキーの有無を返します。重複は 1 件にまとまり、キーの順序は保証されません。保存した `None` は `True`、欠損は `False` です。`chunk_size`（1〜900 の整数）でクエリごとのキー数を制限できます。
+
+```python
+flags = db.batch_contains_snapshot(["tax", "discount"])
+```
+
+v1 の即時保存を使い、同じ接続でのトランザクションとカーソルの読み取りを終了してから呼び出してください。対応する設定、例外、使用例は[スナップショット読み取り](../../site/snapshot_reads.md)を参照してください。
 
 ### `batch_update`
 
@@ -266,7 +310,7 @@ def batch_get(self, keys: list[str]) -> dict[str, Any]
 def batch_update(self, mapping: dict[str, Any]) -> None
 ```
 
-単一のトランザクションを使用して一括書き込みを行います。個別の更新より大幅に（10〜100倍）高速です。
+即時保存では一括書き込みを 1 トランザクションにまとめ、個別にコミットする負担を減らします。
 
 バリデーターが設定されている場合、全値を事前検証し、1件でも失敗すると全件が拒否されます（アトミック動作）。
 

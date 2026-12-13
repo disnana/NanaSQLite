@@ -73,8 +73,10 @@ Write-back modes flush first and reject unresolved DLQ entries. Iteration is not
 
 ## Automatic cache consistency
 
-Set `cache_consistency="auto"` on sync or async constructors. The default `manual` retains explicit `refresh()`. Auto mode checks other-connection commits using [SQLite `PRAGMA data_version`](https://www.sqlite.org/pragma.html#pragma_data_version), plus shared-connection writes using `total_changes()` and transaction state. Changed versions invalidate positive and negative cache entries and hook indexes. Children inherit this option.
+Set `cache_consistency="auto"` on sync or async constructors. The default `manual` retains explicit `refresh()`. Auto mode checks other-connection commits using [SQLite `PRAGMA data_version`](https://www.sqlite.org/pragma.html#pragma_data_version), plus shared-connection writes using `totalchanges()` and transaction state. Changed versions invalidate positive and negative cache entries and hook indexes. Children inherit this option.
 
 Checks and cache use share a lock. Transactional entries are not reused, protecting against rollback on another wrapper sharing the connection. This is freshness at a check, not snapshot isolation across reads or new cross-process atomicity for hook constraints.
 
 Auto mode supports immediate persistence, including normal TTL/LRU caches and encryption. It rejects v2, memory-first and persistence TTL, avoiding conflicts with unsaved values and expiration management. Polling costs extra time, and own-connection writes also invalidate caches; retain manual mode for the fastest cached reads.
+
+To combine related keys in one result, use [snapshot reads](./snapshot_reads.md) in 1.8.0rc1. The first read determines the snapshot across all SQL chunks. Ordinary `auto` checks continue to work independently on later cached reads.

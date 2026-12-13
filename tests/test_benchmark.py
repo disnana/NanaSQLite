@@ -98,6 +98,22 @@ class TestWriteBenchmarks:
 class TestReadBenchmarks:
     """読み込みパフォーマンスのベンチマーク"""
 
+    @pytest.mark.parametrize("method", ["batch_get_snapshot", "batch_contains_snapshot"])
+    @pytest.mark.parametrize("chunk_size", [128, 900])
+    def test_snapshot_membership(self, benchmark, db, method, chunk_size):
+        """Count present keys in one snapshot, with and without fetching the values."""
+        keys = [f"key_{i}" for i in range(1024)]
+        db.batch_update({key: {"text": "x" * 1024} for key in keys[::2]})
+        db.clear_cache()
+        lookup = getattr(db, method)
+        count = len if method == "batch_get_snapshot" else lambda result: sum(result.values())
+
+        def run():
+            return count(lookup(keys, chunk_size=chunk_size))
+
+        assert run() == 512
+        assert benchmark.pedantic(run, rounds=20, iterations=1) == 512
+
     def test_single_read_cached(self, benchmark, db_with_data):
         """単一読み込み（キャッシュ済み）"""
         # まずキャッシュに入れる

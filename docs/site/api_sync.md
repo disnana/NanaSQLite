@@ -1,3 +1,7 @@
+---
+outline: [2, 3]
+---
+
 # 同期 API リファレンス
 
 NanaSQLiteクラスの同期メソッド一覧です。
@@ -5,34 +9,45 @@ NanaSQLiteクラスの同期メソッド一覧です。
 ## NanaSQLite
 
 ```python
-class NanaSQLite(db_path: str, table: str = 'data', bulk_load: bool = False, optimize: bool = True, cache_size_mb: int = 64, strict_sql_validation: bool = True, validator: Any | None = None, coerce: bool = False, v2_mode: bool = False, v2_config: V2Config | None = None, **kwargs: Any)
+class NanaSQLite(db_path: str, table: str = 'data', bulk_load: bool = False, optimize: bool = True, cache_size_mb: int = 64, strict_sql_validation: bool = True, validator: Any | None = None, coerce: bool = False, v2_mode: bool = False, v2_config: V2Config | None = None, *, json_backend: Literal['auto', 'json', 'orjson'] = 'auto', **kwargs: Any)
 ```
 
-(APSW SQLiteをバックエンドとした、セキュリティ・接続管理強化版の辞書型ラッパー (v1.2.0))
+NanaSQLiteデータベース接続を初期化します。
 
-内部でPython dictを保持し、操作時にSQLiteとの同期を行います。
-v1.2.0では、動的SQLのバリデーション強化、ReDoS対策、および厳格な接続管理が導入されています。
+`json_backend` はキーワード専用です。下記のうち署名にない項目（`lock_timeout` など）は `**kwargs` にキーワード引数として渡します。
 
-#### 引数名
+**パラメータ:**
 
-| 引数名 | 型 | 説明 |
-|---|---|---|
-| `db_path` | `str` | SQLiteデータベースファイルのパス |
-| `table` | `str` | 使用するテーブル名 (デフォルト: "data") |
-| `bulk_load` | `bool` | Trueの場合、初期化時に全データをメモリに読み込む |
-| `optimize` | `bool` | Trueの場合、WALモードなど高速化設定を適用 |
-| `cache_size_mb` | `int` | SQLiteキャッシュサイズ（MB）、デフォルト64MB |
-| `strict_sql_validation` | `bool` | Trueの場合、未許可の関数等を含むクエリを拒否 |
-| `validator` | `Any | None` | validkit-py のスキーマ（辞書または Schema オブジェクト）。 |
-| `coerce` | `bool` | ``True`` の場合、validkit-py の自動変換（コアース）機能を有効にする。 |
-| `v2_mode` | `bool` | True の場合、新アーキテクチャ（バックグラウンド非同期書き込み）を有効化 |
-| `v2_config` | `V2Config | None` |  |
-
-
+- `db_path` (str): SQLiteデータベースファイルのパス。
+- `table` (str, 任意): ストレージに使用するテーブル名。デフォルトは `"data"`。
+- `json_backend`（キーワード専用、1.8.0rc1）— 既定の `"auto"` は `orjson` をインポートできればそれを使い、なければ標準の `json` を使います。`"json"` と `"orjson"` を明示できます。
+- `bulk_load` (bool, 任意): `True` の場合、初期化時に全データをメモリに読み込みます。高速な読み込みが必要な小規模データセット向け。デフォルトは `False`。
+- `optimize` (bool, 任意): `True` の場合、WALモードやメモリマップドI/Oなどの最適化を適用します。デフォルトは `True`。
+- `cache_size_mb` (int, 任意): SQLiteキャッシュサイズ（MB）。デフォルトは `64`。
+- `strict_sql_validation` (bool, 任意): `True` の場合、未知のSQL関数を含むクエリを拒否し、インジェクションを防ぎます。デフォルトは `True` (v1.2.0以降)。
+- `allowed_sql_functions` (list[str], 任意): 追加で許可するSQL関数のリスト。
+- `forbidden_sql_functions` (list[str], 任意): 明示的に禁止するSQL関数のリスト。
+- `max_clause_length` (int, 任意): SQL句の最大長（ReDoS対策）。デフォルトは `1000`。
+- `lock_timeout` (float | None, 任意): 内部ロック取得の最大待機秒数。指定時間内にロックを取得できない場合は `NanaSQLiteLockError` を送出します。`None`（デフォルト）は無制限待機。(v1.3.4b1以降)
+- `validator` (dict | Schema | None, 任意): validkit-py のバリデーションスキーマ（辞書または `Schema` オブジェクト）。指定すると `__setitem__` （`db["key"] = value`）の実行時にスキーマ検証を実行します。スキーマ違反の場合は `NanaSQLiteValidationError` を送出します。使用には `pip install nanasqlite[validation]` が必要です。(v1.3.4b2以降)
+- `coerce` (bool, 任意): `True` の場合、validkit-py が返す変換済みの値をDBに保存します。
+  **重要**: 型変換が実際に行われるためには、スキーマの各フィールドバリデーターに `.coerce()` を呼び出す必要があります（例: `v.int().coerce()`）。フィールドに `.coerce()` がない場合、型が一致しない値は `coerce=True` が設定されていてもバリデーションエラーになります。このパラメータは「変換済みの値を保存するか」を制御するだけです。`validator` が設定されている場合のみ有効。デフォルトは `False`。(v1.3.4b2以降)
+- `memory_first` (bool, 任意): CRUD 速度特化のメモリ優先モードを有効化します。KVS 全体をメモリへ読み込み、CRUD 操作をメモリ上で処理し、変更差分を v2 エンジンでバックグラウンドフラッシュします。デフォルトの無制限キャッシュが必要で、シングルプロセス専用です。デフォルトは `False`。(v1.5.7以降)
+- `memory_flush_interval` (float, 任意): `memory_first=True` の差分フラッシュ間隔（秒）。デフォルトは `5.0`。(v1.5.7以降)
 
 ---
 
 ## コンストラクタ
+
+### `json_backend`
+
+```python
+db.json_backend
+```
+
+**読み取り専用（1.8.0rc1）**。選択された `"json"` または `"orjson"` を返します。`table()` で作った子テーブルも親の選択を継承します。`HAS_ORJSON` はインポート可否だけを示します。作成時に指定した `"orjson"` を利用できない場合は `ImportError`、無効な指定なら `NanaSQLiteValidationError` が発生します。標準の `json` の使用例とセキュリティ勧告は [JSON バックエンドの選択](/json_compatibility.md)を参照してください。
+
+---
 
 ## コアメソッド
 
@@ -60,41 +75,48 @@ def close() -> None
 def table(table_name: str, cache_strategy: CacheType | Literal['unbounded', 'lru', 'ttl'] | None = None, cache_size: int | None = None, cache_ttl: float | None = None, cache_persistence_ttl: bool | None = None, validator: Any | None | EllipsisType = Ellipsis, coerce: bool | EllipsisType = Ellipsis, hooks: list[NanaHook] | None | EllipsisType = Ellipsis, v2_enable_metrics: bool | EllipsisType = Ellipsis, memory_first: bool | EllipsisType = Ellipsis, warn_duplicate_table_instance: bool | EllipsisType = Ellipsis)
 ```
 
-新しいインスタンスを作成しますが、SQLite接続とロックは共有します。
-これにより、複数のテーブルインスタンスが同じ接続を使用して
-スレッドセーフに動作します。
+指定したサブテーブル用の新しい `NanaSQLite` インスタンスを返します。
 
-#### 引数名
+新しいインスタンスは親と同じ接続とロックを共有するため、スレッドセーフであり、データベースロックの問題を防ぎます。
 
-| 引数名 | 型 | 説明 |
-|---|---|---|
-| `table_name` | `str` | テーブル名 |
-| `cache_strategy` | `CacheType | Literal[unbounded, lru, ttl] | None` | このテーブル用のキャッシュ戦略 (デフォルト: 親と同じ) |
-| `cache_size` | `int | None` | このテーブル用のキャッシュサイズ (デフォルト: 親と同じ) |
-| `cache_ttl` | `float | None` | TTL 戦略使用時のキャッシュ有効期限（秒）。省略時は親の設定を継承する。 親が非TTLの場合に TTL 戦略を指定する際は必須。 |
-| `cache_persistence_ttl` | `bool | None` | TTL 戦略使用時に期限切れキーを DB に永続化するか。 省略時は親の設定を継承する。 |
-| `validator` | `Any | None | EllipsisType` | このテーブル用の validkit-py スキーマ。 指定しない場合は親インスタンスのスキーマを引き継ぐ。 ``None`` を明示的に渡すとバリデーションなしで使用できる。 |
-| `coerce` | `bool | EllipsisType` | ``True`` の場合、validkit-py の自動変換機能を有効にする。 指定しない場合は親インスタンスの設定を引き継ぐ。 |
-| `hooks` | `list[NanaHook] | None | EllipsisType` | このテーブル用のフックのリスト。 指定しない場合は親インスタンスのフックを引き継ぐ。 ``None`` を明示的に渡すとフックなしで使用できる。 |
-| `v2_enable_metrics` | `bool | EllipsisType` | ``True`` の場合、V2 エンジンのメトリクス収集を有効にする。 指定しない場合は親インスタンスの設定を引き継ぐ。 |
-| `memory_first` | `bool | EllipsisType` | ``True`` の場合、起動時に全件ロードし、KVS CRUD をメモリ優先で処理する。 指定しない場合は親インスタンスの設定を引き継ぐ。 |
-| `warn_duplicate_table_instance` | `bool | EllipsisType` | 同じDB・同じテーブルの既存 table() インスタンスがある場合に警告する。 指定しない場合は親インスタンスの設定を引き継ぐ。 ⚠️ 重要な注意事項: - 同じテーブルに対して複数のインスタンスを作成しないでください 各インスタンスは独立したキャッシュを持つため、キャッシュ不整合が発生します - 推奨: テーブルインスタンスを変数に保存して再利用してください |
+**パラメータ:**
+- `table_name` (str): サブテーブルの名前。
+- `cache_strategy` (CacheType | str | None, 任意): このテーブル用のキャッシュ戦略。省略時は親と同じ設定を使用。
+- `cache_size` (int | None, 任意): このテーブル用のキャッシュサイズ。省略時は親と同じ設定を使用。
+- `cache_ttl` (float | None, 任意): このテーブル用のキャッシュ TTL（秒）。`cache_strategy` が `CacheType.TTL` で親が非TTLの場合は必須。省略時は親の TTL を継承。(v1.3.4b2以降)
+- `cache_persistence_ttl` (bool | None, 任意): TTL が切れたキャッシュエントリをディスクに永続化するか。省略時は親の設定を継承。(v1.3.4b2以降)
+- `validator` (dict | Schema | None, 任意): このサブテーブル用の validkit-py スキーマ。省略時は親インスタンスのスキーマを自動継承します。`None` を明示的に渡すとバリデーションを無効化できます。(v1.3.4b2以降)
+- `coerce` (bool, 任意): `True` の場合、このサブテーブルで validkit-py の変換済みの値を保存します。スキーマのフィールドバリデーターに `.coerce()` が必要です。省略時は親インスタンスの設定を引き継ぎます。(v1.3.4b2以降)
+- `memory_first` (bool | None, 任意): このテーブルでメモリ優先モードを有効または無効にします。省略時は親インスタンスの設定を引き継ぎます。(v1.5.7以降)
+- `warn_duplicate_table_instance` (bool | None, 任意): 同じDB・同じテーブルを指す生存中の `table()` インスタンスがある場合に警告します。このチェックはテーブルインスタンス作成時のみ実行され、読み書きのホットパスには影響しません。意図的な場合は `False` を渡します。(v1.5.8以降)
 
-::: warning 例外
-- NanaSQLiteConnectionError: 接続が閉じられている場合
-:::
+**キャッシュ整合性の注意:** 同じサブテーブルに対する複数の生存中インスタンスは独立したキャッシュを持つため、古い値を観測する可能性があります。可能な限り1つのテーブルインスタンスを再利用してください。
 
-::: tip 使用例
+**戻り値:**
+- `NanaSQLite`: 指定したテーブルを操作する新しいインスタンス。
+
+**使用例:**
 ```python
-    from validkit import v
-    with NanaSQLite("app.db", table="main") as main_db:
-        users_schema = {"name": v.str(), "age": v.int()}
-        users_db = main_db.table("users", validator=users_schema)
-        products_db = main_db.table("products")
-        users_db["user1"] = {"name": "Alice", "age": 30}
-        products_db["prod1"] = {"name": "Laptop"}
+from validkit import v
+
+db = NanaSQLite("app.db", validator={"name": v.str(), "age": v.int()})
+
+# validator を省略 → 親のスキーマを継承
+users_db = db.table("users")
+users_db["u1"] = {"name": "Alice", "age": 30}  # OK
+
+# validator を上書き → テーブル専用スキーマ
+scores_db = db.table("scores", validator={"score": v.float()})
+scores_db["s1"] = {"score": 9.5}  # OK
+
+# validator=None → バリデーションを無効化
+cache_db = db.table("cache", validator=None)
+cache_db["k"] = {"anything": True}  # OK（スキーマ検証なし）
+
+# coerce=True → 自動変換を有効化
+coerce_db = db.table("users2", validator={"age": v.int().coerce()}, coerce=True)
+coerce_db["u1"] = {"age": "30"}  # {"age": 30} として保存
 ```
-:::
 
 
 ---
@@ -187,7 +209,7 @@ def keys() -> list
 def values() -> list
 ```
 
-全値を取得（一括ロードしてからメモリから）
+全値を取得
 
 
 ---
@@ -198,7 +220,7 @@ def values() -> list
 def items() -> list
 ```
 
-全アイテムを取得（一括ロードしてからメモリから）
+全アイテムを取得
 
 
 ---
@@ -336,29 +358,41 @@ DBから取得した最新の値（存在しない場合はdefault）
 def batch_get(keys: list[str]) -> dict[str, Any]
 ```
 
-複数のキーを一度に取得（効率的な一括ロード）
+キャッシュを優先し、不足分をまとめて取得します。1 回の呼び出しでも異なる時点の値が混ざる場合があります。
 
-1回の `SELECT IN (...)` クエリで複数のキーをDBから取得する。
-取得した値は自動的にキャッシュに保存される。
 
-#### 引数名
+---
 
-| 引数名 | 型 | 説明 |
-|---|---|---|
-| `keys` | `list[str]` | 取得するキーのリスト |
+### `batch_get_snapshot`
 
-#### 戻り値
-
-**Type:** `dict[str, Any]`
-
-取得に成功したキーと値の dict
-
-::: tip 使用例
 ```python
-    results = db.batch_get(["user1", "user2", "user3"])
-    print(results)  # {"user1": {...}, "user2": {...}}
+def batch_get_snapshot(keys: list[str], *, require_all: bool = False, chunk_size: int = 900) -> dict[str, Any]
 ```
-:::
+
+**1.8.0rc1（リリース候補）**。SQL が複数に分かれても、最初の読み取り時点の値を返します。アプリケーションのキャッシュは参照も更新もしません。結果の辞書には存在するキーだけが 1 回ずつ入ります。キーの順序は保証されません。保存した JSON の `null` は `None` になります。`require_all=True` を指定すると、入力順で最初の欠損キーに対して `KeyError` が発生します。`chunk_size`（1〜900 の整数）でクエリごとのキー数を制限できます。
+
+```python
+quote = db.batch_get_snapshot(["price", "currency"], require_all=True)
+```
+
+v1 の即時保存を使い、同じ接続でのトランザクションとカーソルの読み取りを終了してから呼び出してください。対応する設定、例外、使用例は[スナップショット読み取り](/snapshot_reads.md)を参照してください。
+
+
+---
+
+### `batch_contains_snapshot`
+
+```python
+def batch_contains_snapshot(keys: list[str], *, chunk_size: int = 900) -> dict[str, bool]
+```
+
+**1.8.0rc1（リリース候補）**。値のデコードとキャッシュ操作を省き、同じ読み取り時点でのキーの有無を返します。重複は 1 件にまとまり、キーの順序は保証されません。保存した `None` は `True`、欠損は `False` です。`chunk_size`（1〜900 の整数）でクエリごとのキー数を制限できます。
+
+```python
+flags = db.batch_contains_snapshot(["tax", "discount"])
+```
+
+v1 の即時保存を使い、同じ接続でのトランザクションとカーソルの読み取りを終了してから呼び出してください。対応する設定、例外、使用例は[スナップショット読み取り](/snapshot_reads.md)を参照してください。
 
 
 ---
@@ -388,7 +422,7 @@ def patch(key: str, changes: dict[str, Any], *, create: bool = False) -> Any
 ### `flush`
 
 ```python
-def flush(wait: bool = False) -> None
+def flush(wait: bool = False, *, check_errors: bool = False) -> None
 ```
 
 
@@ -467,7 +501,7 @@ def refresh(key: str | None = None) -> None
 
 | 引数名 | 型 | 説明 |
 |---|---|---|
-| `key` | `str | None` | 特定のキーのみ更新。Noneの場合は全キャッシュをクリアして再読み込み |
+| `key` | `str \| None` | 特定のキーのみ更新。Noneの場合は全キャッシュをクリアして再読み込み |
 
 
 
@@ -740,7 +774,7 @@ dictとwhere条件でUPDATE
 | `table_name` | `str` | テーブル名 |
 | `data` | `dict` | 更新するカラム名と値のdict |
 | `where` | `str` | WHERE句の条件 |
-| `parameters` | `tuple | None` | WHERE句のパラメータ |
+| `parameters` | `tuple \| None` | WHERE句のパラメータ |
 
 #### 戻り値
 
@@ -775,7 +809,7 @@ where条件でDELETE
 |---|---|---|
 | `table_name` | `str` | テーブル名 |
 | `where` | `str` | WHERE句の条件 |
-| `parameters` | `tuple | None` | WHERE句のパラメータ |
+| `parameters` | `tuple \| None` | WHERE句のパラメータ |
 
 #### 戻り値
 
@@ -805,9 +839,9 @@ v2モードが有効で、キー/値のペアとして呼び出された場合�
 
 | 引数名 | 型 | 説明 |
 |---|---|---|
-| `table_name` | `str | Any` | テーブル名、または第2引数がNoneの場合はキー名 |
+| `table_name` | `str \| Any` | テーブル名、または第2引数がNoneの場合はキー名 |
 | `data` |  | カラム名と値のdict、または第1引数がキー名の場合は値 |
-| `conflict_columns` | `list[str] | None` | 競合判定に使用するカラム（Noneの場合はINSERT OR REPLACE）。 キー/値のペア指定時は無視されます。 |
+| `conflict_columns` | `list[str] \| None` | 競合判定に使用するカラム（Noneの場合はINSERT OR REPLACE）。 キー/値のペア指定時は無視されます。 |
 
 #### 戻り値
 
@@ -841,15 +875,15 @@ def query(table_name: str | None = None, columns: list[str] | None = None, where
 
 | 引数名 | 型 | 説明 |
 |---|---|---|
-| `table_name` | `str | None` | テーブル名（Noneの場合はデフォルトテーブル） |
-| `columns` | `list[str] | None` | 取得するカラムのリスト（Noneの場合は全カラム） |
-| `where` | `str | None` | WHERE句の条件（パラメータバインディング使用推奨） |
-| `parameters` | `tuple | None` | WHERE句のパラメータ |
-| `order_by` | `str | None` | ORDER BY句 |
-| `limit` | `int | None` | LIMIT句 |
-| `strict_sql_validation` | `bool | None` | Trueの場合、未許可の関数等を含むクエリを拒否 |
-| `allowed_sql_functions` | `list[str] | None` | このクエリで一時的に許可するSQL関数のリスト |
-| `forbidden_sql_functions` | `list[str] | None` | このクエリで一時的に禁止するSQL関数のリスト |
+| `table_name` | `str \| None` | テーブル名（Noneの場合はデフォルトテーブル） |
+| `columns` | `list[str] \| None` | 取得するカラムのリスト（Noneの場合は全カラム） |
+| `where` | `str \| None` | WHERE句の条件（パラメータバインディング使用推奨） |
+| `parameters` | `tuple \| None` | WHERE句のパラメータ |
+| `order_by` | `str \| None` | ORDER BY句 |
+| `limit` | `int \| None` | LIMIT句 |
+| `strict_sql_validation` | `bool \| None` | Trueの場合、未許可の関数等を含むクエリを拒否 |
+| `allowed_sql_functions` | `list[str] \| None` | このクエリで一時的に許可するSQL関数のリスト |
+| `forbidden_sql_functions` | `list[str] \| None` | このクエリで一時的に禁止するSQL関数のリスト |
 | `override_allowed` | `bool` | Trueの場合、インスタンス許可設定を無視 |
 
 #### 戻り値
@@ -892,12 +926,12 @@ def count(table_name: str | None = None, where: str | None = None, parameters: t
 
 | 引数名 | 型 | 説明 |
 |---|---|---|
-| `table_name` | `str | None` | テーブル名（Noneの場合はデフォルトテーブル） |
-| `where` | `str | None` | WHERE句の条件（オプション） |
-| `parameters` | `tuple | None` | WHERE句のパラメータ |
-| `strict_sql_validation` | `bool | None` | Trueの場合、未許可の関数等を含むクエリを拒否 |
-| `allowed_sql_functions` | `list[str] | None` | このクエリで一時的に許可するSQL関数のリスト |
-| `forbidden_sql_functions` | `list[str] | None` | このクエリで一時的に禁止するSQL関数のリスト |
+| `table_name` | `str \| None` | テーブル名（Noneの場合はデフォルトテーブル） |
+| `where` | `str \| None` | WHERE句の条件（オプション） |
+| `parameters` | `tuple \| None` | WHERE句のパラメータ |
+| `strict_sql_validation` | `bool \| None` | Trueの場合、未許可の関数等を含むクエリを拒否 |
+| `allowed_sql_functions` | `list[str] \| None` | このクエリで一時的に許可するSQL関数のリスト |
+| `forbidden_sql_functions` | `list[str] \| None` | このクエリで一時的に禁止するSQL関数のリスト |
 | `override_allowed` | `bool` | Trueの場合、インスタンス許可設定を無視 |
 
 ::: tip 使用例
@@ -924,7 +958,7 @@ def exists(table_name: str, where: str, parameters: tuple | None = None) -> bool
 |---|---|---|
 | `table_name` | `str` | テーブル名 |
 | `where` | `str` | WHERE句の条件 |
-| `parameters` | `tuple | None` | WHERE句のパラメータ |
+| `parameters` | `tuple \| None` | WHERE句のパラメータ |
 
 #### 戻り値
 
@@ -954,17 +988,17 @@ def query_with_pagination(table_name: str | None = None, columns: list[str] | No
 
 | 引数名 | 型 | 説明 |
 |---|---|---|
-| `table_name` | `str | None` | テーブル名 |
-| `columns` | `list[str] | None` | 取得するカラム |
-| `where` | `str | None` | WHERE句 |
-| `parameters` | `tuple | None` | パラメータ |
-| `order_by` | `str | None` | ORDER BY句 |
-| `limit` | `int | None` | LIMIT句 |
-| `offset` | `int | None` | OFFSET句（ページネーション用） |
-| `group_by` | `str | None` | GROUP BY句 |
-| `strict_sql_validation` | `bool | None` | Trueの場合、未許可の関数等を含むクエリを拒否 |
-| `allowed_sql_functions` | `list[str] | None` | このクエリで一時的に許可するSQL関数のリスト |
-| `forbidden_sql_functions` | `list[str] | None` | このクエリで一時的に禁止するSQL関数のリスト |
+| `table_name` | `str \| None` | テーブル名 |
+| `columns` | `list[str] \| None` | 取得するカラム |
+| `where` | `str \| None` | WHERE句 |
+| `parameters` | `tuple \| None` | パラメータ |
+| `order_by` | `str \| None` | ORDER BY句 |
+| `limit` | `int \| None` | LIMIT句 |
+| `offset` | `int \| None` | OFFSET句（ページネーション用） |
+| `group_by` | `str \| None` | GROUP BY句 |
+| `strict_sql_validation` | `bool \| None` | Trueの場合、未許可の関数等を含むクエリを拒否 |
+| `allowed_sql_functions` | `list[str] \| None` | このクエリで一時的に許可するSQL関数のリスト |
+| `forbidden_sql_functions` | `list[str] \| None` | このクエリで一時的に禁止するSQL関数のリスト |
 | `override_allowed` | `bool` | Trueの場合、インスタンス許可設定を無視 |
 
 #### 戻り値
@@ -1014,7 +1048,7 @@ SQLを直接実行
 | 引数名 | 型 | 説明 |
 |---|---|---|
 | `sql` | `str` | 実行するSQL文 |
-| `parameters` | `tuple | None` | SQLのパラメータ（?プレースホルダー用） |
+| `parameters` | `tuple \| None` | SQLのパラメータ（?プレースホルダー用） |
 
 #### 戻り値
 
@@ -1087,7 +1121,7 @@ SQLを実行して1行取得
 | 引数名 | 型 | 説明 |
 |---|---|---|
 | `sql` | `str` | 実行するSQL文 |
-| `parameters` | `tuple | None` | SQLのパラメータ |
+| `parameters` | `tuple \| None` | SQLのパラメータ |
 
 #### 戻り値
 
@@ -1118,7 +1152,7 @@ SQLを実行して全行取得
 | 引数名 | 型 | 説明 |
 |---|---|---|
 | `sql` | `str` | 実行するSQL文 |
-| `parameters` | `tuple | None` | SQLのパラメータ |
+| `parameters` | `tuple \| None` | SQLのパラメータ |
 
 #### 戻り値
 
@@ -1154,7 +1188,7 @@ def create_table(table_name: str, columns: dict, if_not_exists: bool = True, pri
 | `table_name` | `str` | テーブル名 |
 | `columns` | `dict` | カラム定義のdict（カラム名: SQL型） |
 | `if_not_exists` | `bool` | Trueの場合、存在しない場合のみ作成 |
-| `primary_key` | `str | None` | プライマリキーのカラム名（Noneの場合は指定なし） |
+| `primary_key` | `str \| None` | プライマリキーのカラム名（Noneの場合は指定なし） |
 
 ::: tip 使用例
 ```python
@@ -1345,7 +1379,7 @@ def get_table_schema(table_name: str | None = None) -> list[dict]
 
 | 引数名 | 型 | 説明 |
 |---|---|---|
-| `table_name` | `str | None` | テーブル名 (Noneの場合は自身のテーブル) |
+| `table_name` | `str \| None` | テーブル名 (Noneの場合は自身のテーブル) |
 
 #### 戻り値
 
@@ -1376,7 +1410,7 @@ def list_indexes(table_name: str | None = None) -> list[dict]
 
 | 引数名 | 型 | 説明 |
 |---|---|---|
-| `table_name` | `str | None` | テーブル名（Noneの場合は全インデックス） |
+| `table_name` | `str \| None` | テーブル名（Noneの場合は全インデックス） |
 
 #### 戻り値
 
@@ -1615,7 +1649,7 @@ model_classが指定されていない場合は、保存時のクラス情報を
 | 引数名 | 型 | 説明 |
 |---|---|---|
 | `key` | `str` | 取得するキー |
-| `model_class` | `type | None` | Pydanticモデルのクラス（Noneの場合は自動検出を試みる） |
+| `model_class` | `type \| None` | Pydanticモデルのクラス（Noneの場合は自動検出を試みる） |
 
 #### 戻り値
 
@@ -1764,6 +1798,28 @@ def get_by_path(key: str, path: str)
     db.get_by_path("Bob", "$.score")
 ```
 :::
+
+
+---
+
+### `create_json_index`
+
+```python
+def create_json_index(path: str, *, order_by_key: bool = True, include_type: bool = False) -> str
+```
+
+
+
+
+---
+
+### `find_by`
+
+```python
+def find_by(path: str, value: str | int | float | None, *, limit: int = 100) -> list[str]
+```
+
+
 
 
 ---

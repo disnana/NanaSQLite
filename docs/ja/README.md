@@ -12,6 +12,8 @@ dict風インターフェースでSQLite永続化を実現するライブラリ�
   - [バリデーション](guide/validation.md)
   - [非同期サポート](guide/async.md)
   - [トランザクション](guide/transactions.md)
+  - [スナップショット読み取り](../site/snapshot_reads.md)
+  - [JSON バックエンドの選択](../site/json_compatibility.md)
   - [エラーハンドリング](guide/error_handling.md)
   - [パフォーマンス](guide/performance.md)
   - [ベストプラクティス](guide/best_practices.md)
@@ -55,7 +57,7 @@ Pythonのdictは高速で便利ですが、揮発性です。プログラムが�
 
 ### 設計原則
 
-1. **即時書き込み**: すべての書き込み操作は即座にSQLiteに永続化
+1. **即時書き込み**: 既定のモードでは SQLite に即時保存
 2. **スマートリード**: データはオンデマンド（遅延）または一括でロード
 3. **メモリ優先**: 一度ロードしたデータはメモリから高速に提供
 4. **設定不要**: パフォーマンス最適化された合理的なデフォルト
@@ -66,8 +68,8 @@ NanaSQLiteはデフォルトで以下のSQLite最適化を適用します：
 
 | 設定 | 効果 |
 |------|------|
-| **WALモード** | 書き込み速度: 30ms+ → 1ms以下 |
-| **synchronous=NORMAL** | 安全 + 高速 |
+| **WALモード** | 別接続の読み取りと書き込みを並行して実行可能 |
+| **synchronous=NORMAL** | WAL では同期回数を抑える。電源断で直近のコミットを失う場合がある |
 | **mmap (256MB)** | メモリマップドI/Oで読み込み高速化 |
 | **cache_size (64MB)** | SQLiteページキャッシュ拡大 |
 | **temp_store=MEMORY** | 一時テーブルをRAMに |
@@ -79,6 +81,8 @@ NanaSQLiteはデフォルトで以下のSQLite最適化を適用します：
 ```bash
 pip install nanasqlite
 ```
+
+上記は安定版の手順です。[リリース候補 1.8.0rc1 の新機能とオプション](../../CHANGELOG.md#日本語)を試すには、新しい仮想環境で `python -m pip install "nanasqlite==1.8.0rc1"` を実行してください。
 
 **必要条件:**
 - Python 3.9以上
@@ -131,7 +135,7 @@ with NanaSQLite("mydata.db") as db:
 # 起動時に全データをメモリにロード
 db = NanaSQLite("mydata.db", bulk_load=True)
 
-# 以降の読み込みはすべてメモリから（超高速）
+# 通常の参照でキャッシュがヒットすればメモリから取得
 for key in db.keys():
     print(db[key])  # データベースクエリなし！
 ```
@@ -146,6 +150,8 @@ for key in db.keys():
 - **[バリデーション](guide/validation.md)**: validkit-py のスキーマ検証、coerce、自動継承の使い方。
 - **[非同期サポート](guide/async.md)**: `AsyncNanaSQLite` の使用方法。
 - **[トランザクション](guide/transactions.md)**: データの整合性と一括書き込みの最適化。
+- **[スナップショット読み取り](../site/snapshot_reads.md)** — 複数キーを同じ時点の値で取得する方法と、通常の一括取得との使い分け（1.8.0rc1）。
+- **[JSON バックエンドの選択](../site/json_compatibility.md)** — `auto`・`json`・`orjson` の選び方、既存の値との互換性、性能の再測定（1.8.0rc1）。
 - **[エラーハンドリング](guide/error_handling.md)**: 例外処理とトラブルシューティング。
 - **[パフォーマンス](guide/performance.md)**: NanaSQLiteの速度チューニング。
 - **[ベストプラクティス](guide/best_practices.md)**: 本番環境での推奨パターン。

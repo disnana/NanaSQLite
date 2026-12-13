@@ -79,7 +79,7 @@ val = db.get_fresh("key1")  # キャッシュをバイパスしてDBから直接
 `lru-dict` パッケージがインストールされている場合、C 拡張による高速 LRU が自動的に使用されます。
 
 ```bash
-pip install nanasqlite[speed]  # lru-dict + orjson をインストール
+pip install "nanasqlite[speed]"  # orjson + lru-dict + nanalib
 ```
 
 速度比較:
@@ -192,7 +192,7 @@ value = db.get_fresh("key1")
 
 ### バッチ操作とキャッシュ
 
-バッチ操作はキャッシュも自動的に更新します:
+通常のバッチ操作はキャッシュも自動的に更新します。
 
 ```python
 # バッチ更新（キャッシュも同時に更新）
@@ -204,6 +204,8 @@ results = db.batch_get(["k1", "k2", "k3"])
 # バッチ削除（キャッシュからも削除）
 db.batch_delete(["k1", "k2"])
 ```
+
+1.8.0rc1 の[スナップショット読み取り](./snapshot_reads.md)は、キャッシュ済みの値と欠損情報をどちらも変更しません。外部からの書き込みをキャッシュにも反映したい場合は `get_fresh()` または `refresh()` を使います。
 
 ## 非同期でのキャッシュ利用
 

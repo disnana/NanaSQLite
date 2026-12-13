@@ -34,7 +34,7 @@ db = NanaSQLite("app.db", cache_strategy=CacheType.LRU, cache_size=1000)
 `lru-dict` がインストールされている場合、C 拡張による高速 LRU が自動使用されます:
 
 ```bash
-pip install nanasqlite[speed]
+pip install "nanasqlite[speed]"  # orjson + lru-dict + nanalib
 ```
 
 ## TTL キャッシュ
@@ -62,6 +62,8 @@ db.load_all()                  # 全データをキャッシュにロード
 db.refresh("key1")             # 特定キーのキャッシュ更新
 value = db.get_fresh("key1")   # キャッシュバイパスしてDB取得
 ```
+
+1.8.0rc1 の[スナップショット読み取り](../../site/snapshot_reads.md)は、キャッシュ済みの値と欠損情報をどちらも変更しません。外部からの書き込みをキャッシュにも反映したい場合は `get_fresh()` または `refresh()` を使います。
 
 ## パフォーマンス比較
 

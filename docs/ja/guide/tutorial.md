@@ -14,6 +14,8 @@
 pip install nanasqlite
 ```
 
+上記は安定版の手順です。[リリース候補 1.8.0rc1 の新機能とオプション](../../../CHANGELOG.md#日本語)を試すには、新しい仮想環境で `python -m pip install "nanasqlite==1.8.0rc1"` を実行してください。
+
 ## 学習パス
 
 最初から全機能を追う必要はありません。まずレッスン1〜3で辞書としての基本を身につけ、必要に応じてエラー処理・非同期・バックアップへ進んでください。
@@ -99,7 +101,7 @@ with NanaSQLite("tutorial.db") as db:
     db["dict"] = {"nested": {"deeply": {"value": 123}}}
 ```
 
-**注意:** NanaSQLiteは複雑なPythonオブジェクトを自動的にJSONにシリアライズします。
+**注意:** 1.8.0rc1 では `json_backend="json"` で標準の `json` を選べます。その場合は `datetime` などを保存前に変換してください。既定の `"auto"` は `orjson` があればそれを使います。詳細は [JSON バックエンドの選択](../../site/json_compatibility.md)を参照してください。
 
 ## レッスン3: 辞書操作
 
@@ -195,22 +197,20 @@ with NanaSQLite("tutorial.db", bulk_load=True) as db:
 
 ### バッチ操作
 
-```python
-with NanaSQLite("tutorial.db") as db:
-    # ❌ 遅い: 個別の挿入
-    for i in range(1000):
-        db[f"item_{i}"] = {"value": i}
-    
-    # ✅ 速い: バッチ挿入（10-100倍高速）
-    data = {f"item_{i}": {"value": i} for i in range(1000)}
-    db.batch_update(data)
-    
-    # バッチ削除
-    keys_to_delete = [f"item_{i}" for i in range(500)]
-    db.batch_delete(keys_to_delete)
-```
+一緒に変更する値は `batch_update()` でまとめて保存します。バッチを大きくするほどコミット回数は減りますが、書き込み中の待ち時間やメモリ使用量は増え得ます。
 
-**パフォーマンスのヒント:** 100以上の操作には、常にバッチメソッドを使用しましょう。
+繰り返しの参照には `batch_get()` を使います。価格と通貨を同じ時点で読みたい場合は、1.8.0rc1 の[スナップショット読み取り](../../site/snapshot_reads.md)を使います。例では `chunk_size=1` で SQL を分けても一つの読み取り時点を保ちます。
+
+```python
+from nanasqlite import NanaSQLite
+
+with NanaSQLite(":memory:") as db:
+    db.batch_update({"price": 120, "currency": "JPY"})
+    quote = db.batch_get_snapshot(["price", "currency"], require_all=True, chunk_size=1)
+    assert quote == {"price": 120, "currency": "JPY"}
+    assert db.batch_contains_snapshot(["price", "discount"]) == {"price": True, "discount": False}
+    db.batch_delete(["price", "currency"])
+```
 
 ## レッスン5: Pydanticモデルの使用
 

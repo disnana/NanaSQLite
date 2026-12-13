@@ -12,6 +12,8 @@ A dict-like SQLite wrapper with instant persistence and intelligent caching.
   - [Validation](guide/validation.md)
   - [Async Support](guide/async.md)
   - [Transactions](guide/transactions.md)
+  - [Snapshot reads](../site/en/snapshot_reads.md)
+  - [Choosing a JSON backend](../site/en/json_compatibility.md)
   - [Error Handling](guide/error_handling.md)
   - [Performance](guide/performance.md)
   - [Best Practices](guide/best_practices.md)
@@ -55,7 +57,7 @@ Python dicts are fast and convenient, but they're volatile - when your program e
 
 ### Design Principles
 
-1. **Instant Write**: Every write operation is immediately persisted to SQLite
+1. **Instant Write**: The default mode saves writes directly to SQLite
 2. **Smart Read**: Data is loaded on-demand (lazy) or all-at-once (bulk)
 3. **Memory First**: Once loaded, data is served from memory for speed
 4. **Zero Config**: Sensible defaults optimized for performance
@@ -66,8 +68,8 @@ NanaSQLite applies these SQLite optimizations by default:
 
 | Setting | Effect |
 |---------|--------|
-| **WAL Mode** | Write speed: 30ms+ → <1ms |
-| **synchronous=NORMAL** | Safe + Fast |
+| **WAL Mode** | Readers and a writer can work concurrently on separate connections |
+| **synchronous=NORMAL** | Fewer sync operations in WAL mode. A power loss may undo recent commits |
 | **mmap (256MB)** | Faster reads via memory-mapped I/O |
 | **cache_size (64MB)** | Larger SQLite page cache |
 | **temp_store=MEMORY** | Temp tables in RAM |
@@ -79,6 +81,8 @@ NanaSQLite applies these SQLite optimizations by default:
 ```bash
 pip install nanasqlite
 ```
+
+The command above installs the stable release. To try the [new features and options in the 1.8.0rc1 release candidate](../../CHANGELOG.md#english), run `python -m pip install "nanasqlite==1.8.0rc1"` in a fresh virtual environment.
 
 **Requirements:**
 - Python 3.9+
@@ -131,7 +135,7 @@ with NanaSQLite("mydata.db") as db:
 # Load all data into memory at startup
 db = NanaSQLite("mydata.db", bulk_load=True)
 
-# All subsequent reads are from memory (ultra-fast)
+# Ordinary cache hits are served from memory
 for key in db.keys():
     print(db[key])  # No database queries!
 ```
@@ -146,6 +150,8 @@ For more detailed information, please refer to the following guides:
 - **[Validation](guide/validation.md)**: Using validkit-py schemas, coercion, and per-table validators.
 - **[Async Support](guide/async.md)**: How to use `AsyncNanaSQLite` for non-blocking operations.
 - **[Transactions](guide/transactions.md)**: Ensuring data integrity and optimizing bulk writes.
+- **[Snapshot reads](../site/en/snapshot_reads.md)** — Read related keys at one point in time and choose between cached and snapshot reads (1.8.0rc1).
+- **[Choosing a JSON backend](../site/en/json_compatibility.md)** — Choose `auto`, `json` or `orjson` and check compatibility with existing data (1.8.0rc1).
 - **[Error Handling](guide/error_handling.md)**: Handling exceptions and troubleshooting.
 - **[Performance](guide/performance.md)**: Tuning NanaSQLite for maximum speed.
 - **[Best Practices](guide/best_practices.md)**: Recommended patterns for production use.

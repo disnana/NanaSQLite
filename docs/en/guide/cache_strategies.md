@@ -68,7 +68,7 @@ db = NanaSQLite(
 When the `lru-dict` package is installed, a C-extension-based fast LRU is automatically used.
 
 ```bash
-pip install nanasqlite[speed]  # Installs lru-dict + orjson
+pip install "nanasqlite[speed]"  # orjson + lru-dict + nanalib
 ```
 
 ### Recommended Settings
@@ -125,6 +125,8 @@ db.load_all()              # Load all data into cache
 db.refresh("key1")         # Refresh a specific key's cache entry
 value = db.get_fresh("key1")  # Bypass cache, read directly from DB
 ```
+
+In 1.8.0rc1, [snapshot reads](../../site/en/snapshot_reads.md) leave both cached values and cached absences untouched. Use `get_fresh()` or `refresh()` to update the cache after an external write.
 
 ## Performance Comparison
 

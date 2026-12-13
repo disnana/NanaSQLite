@@ -1,3 +1,7 @@
+---
+outline: [2, 3]
+---
+
 # Synchronous API Reference
 
 Reference for the synchronous NanaSQLite class.
@@ -5,34 +9,45 @@ Reference for the synchronous NanaSQLite class.
 ## NanaSQLite
 
 ```python
-class NanaSQLite(db_path: str, table: str = 'data', bulk_load: bool = False, optimize: bool = True, cache_size_mb: int = 64, strict_sql_validation: bool = True, validator: Any | None = None, coerce: bool = False, v2_mode: bool = False, v2_config: V2Config | None = None, **kwargs: Any)
+class NanaSQLite(db_path: str, table: str = 'data', bulk_load: bool = False, optimize: bool = True, cache_size_mb: int = 64, strict_sql_validation: bool = True, validator: Any | None = None, coerce: bool = False, v2_mode: bool = False, v2_config: V2Config | None = None, *, json_backend: Literal['auto', 'json', 'orjson'] = 'auto', **kwargs: Any)
 ```
 
-APSW SQLite-backed dict wrapper with Security and Connection Enhancements (v1.2.0).
+Initializes the NanaSQLite database connection.
 
-Internally maintains a Python dict and synchronizes with SQLite during operations.
-In v1.2.0, enhanced dynamic SQL validation, ReDoS protection, and strict connection management are introduced.
+Pass `json_backend` by keyword. Other options listed below that do not appear in the signature, such as `lock_timeout`, are accepted as keywords through `**kwargs`.
 
-#### Parameter
+**Parameters:**
 
-| Parameter | Type | Description |
-|---|---|---|
-| `db_path` | `str` |  |
-| `table` | `str` |  |
-| `bulk_load` | `bool` |  |
-| `optimize` | `bool` |  |
-| `cache_size_mb` | `int` |  |
-| `strict_sql_validation` | `bool` |  |
-| `validator` | `Any | None` |  |
-| `coerce` | `bool` | ``True`` の場合、validkit-py の自動変換（コアース）機能を有効にする。 |
-| `v2_mode` | `bool` |  |
-| `v2_config` | `V2Config | None` |  |
-
-
+- `db_path` (str): Path to the SQLite database file.
+- `table` (str, optional): Table name to use for storage. Defaults to `"data"`.
+- `json_backend` (keyword-only, 1.8.0rc1) — `"auto"` (default) uses `orjson` if importable, otherwise standard `json`. Set `"json"` or `"orjson"` to require a specific backend.
+- `bulk_load` (bool, optional): If `True`, loads all data into memory at initialization. Useful for smaller datasets requiring fast read access. Defaults to `False`.
+- `optimize` (bool, optional): If `True`, applies performance optimizations such as WAL mode and memory-mapped I/O. Defaults to `True`.
+- `cache_size_mb` (int, optional): SQLite cache size in megabytes. Defaults to `64`.
+- `strict_sql_validation` (bool, optional): If `True`, rejects queries containing unknown SQL functions to prevent potential injection vectors. Defaults to `True` (v1.2.0+).
+- `allowed_sql_functions` (list[str] | None, optional): List of additional SQL functions to allow.
+- `forbidden_sql_functions` (list[str] | None, optional): List of SQL functions to explicitly forbid.
+- `max_clause_length` (int | None, optional): Maximum length for SQL clauses (ReDoS protection). Defaults to `1000`.
+- `lock_timeout` (float | None, optional): Maximum seconds to wait for the internal lock. Raises `NanaSQLiteLockError` if the lock cannot be acquired in time. `None` (default) means wait indefinitely. (v1.3.4b1+)
+- `validator` (dict | Schema | None, optional): A validkit-py validation schema (plain dict or `Schema` object). When supplied, every `__setitem__` call (`db["key"] = value`) validates the value against the schema before writing. Raises `NanaSQLiteValidationError` on schema violations. Requires `pip install nanasqlite[validation]`. (v1.3.4b2+)
+- `coerce` (bool, optional): When `True`, the coerced/converted value returned by validkit-py is stored instead of the original.
+  **Important**: Type coercion requires `.coerce()` to be called on each field validator in the schema (e.g., `v.int().coerce()`). Without that, values whose types don't match the schema still fail validation even when `coerce=True`. This parameter only controls whether the converted result is persisted. Only has effect when `validator` is also set. Defaults to `False`. (v1.3.4b2+)
+- `memory_first` (bool, optional): Enables the CRUD-optimized memory-first mode. Loads the full KVS table into memory, serves CRUD operations from memory, and flushes changed keys through the v2 engine in the background. Requires the default unbounded cache and is single-process only. Defaults to `False`. (v1.5.7+)
+- `memory_flush_interval` (float, optional): Flush interval in seconds for `memory_first=True`. Defaults to `5.0`. (v1.5.7+)
 
 ---
 
 ## Constructor
+
+### `json_backend`
+
+```python
+db.json_backend
+```
+
+**Read-only, 1.8.0rc1.** Reports the selected backend, `"json"` or `"orjson"`. Child tables created with `table()` inherit it. `HAS_ORJSON` only reports whether `orjson` is importable. Opening with `json_backend="orjson"` raises `ImportError` when unavailable. Invalid settings raise `NanaSQLiteValidationError`. See [choosing a JSON backend](/en/json_compatibility.md) for the standard-library example, exceptions and advisories.
+
+---
 
 ## Core Methods
 
@@ -50,36 +65,48 @@ def close() -> None
 def table(table_name: str, cache_strategy: CacheType | Literal['unbounded', 'lru', 'ttl'] | None = None, cache_size: int | None = None, cache_ttl: float | None = None, cache_persistence_ttl: bool | None = None, validator: Any | None | EllipsisType = Ellipsis, coerce: bool | EllipsisType = Ellipsis, hooks: list[NanaHook] | None | EllipsisType = Ellipsis, v2_enable_metrics: bool | EllipsisType = Ellipsis, memory_first: bool | EllipsisType = Ellipsis, warn_duplicate_table_instance: bool | EllipsisType = Ellipsis)
 ```
 
-#### Parameter
+Returns a new `NanaSQLite` instance for a specific sub-table.
 
-| Parameter | Type | Description |
-|---|---|---|
-| `table_name` | `str` |  |
-| `cache_strategy` | `CacheType | Literal[unbounded, lru, ttl] | None` |  |
-| `cache_size` | `int | None` |  |
-| `cache_ttl` | `float | None` |  |
-| `cache_persistence_ttl` | `bool | None` |  |
-| `validator` | `Any | None | EllipsisType` |  |
-| `coerce` | `bool | EllipsisType` | ``True`` の場合、validkit-py の自動変換機能を有効にする。 ``None`` を明示的に渡すとフックなしで使用できる。 |
-| `hooks` | `list[NanaHook] | None | EllipsisType` |  |
-| `v2_enable_metrics` | `bool | EllipsisType` | ``True`` の場合、V2 エンジンのメトリクス収集を有効にする。 |
-| `memory_first` | `bool | EllipsisType` | ``True`` の場合、起動時に全件ロードし、KVS CRUD をメモリ優先で処理する。 sub1 = db.table("users") users_db = db.table("users") |
-| `warn_duplicate_table_instance` | `bool | EllipsisType` |  |
+The new instance shares the same underlying connection and lock as the parent, ensuring thread safety and preventing database locking issues.
 
-::: warning Raises
-:::
+**Parameters:**
+- `table_name` (str): The name of the sub-table.
+- `cache_strategy` (CacheType | str | None, optional): Cache strategy for this table. Defaults to the parent's strategy.
+- `cache_size` (int | None, optional): Cache size for this table. Defaults to the parent's size.
+- `cache_ttl` (float | None, optional): Cache TTL in seconds for this table. Required when `cache_strategy` is `CacheType.TTL` and the parent is not using TTL. When omitted, inherits the parent's TTL. (v1.3.4b2+)
+- `cache_persistence_ttl` (bool | None, optional): Whether to persist expired TTL entries to disk for this table. When omitted, inherits the parent's setting. (v1.3.4b2+)
+- `validator` (dict | Schema | None, optional): A validkit-py schema for this sub-table. When omitted, the parent's schema is inherited automatically. Pass `None` explicitly to disable validation for this sub-table. (v1.3.4b2+)
+- `coerce` (bool, optional): When `True`, the coerced/converted value returned by validkit-py is stored for this sub-table. Requires `.coerce()` on the field validators in the schema to take effect. When omitted, the parent's `coerce` setting is inherited automatically. (v1.3.4b2+)
+- `memory_first` (bool | None, optional): Enables or disables memory-first mode for this table. When omitted, inherits the parent's setting. (v1.5.7+)
+- `warn_duplicate_table_instance` (bool | None, optional): Warns when another live `table()` instance targets the same database and table. This check runs only when creating the table instance and does not affect read/write hot paths. Pass `False` when intentional. (v1.5.8+)
 
-::: tip Example
+**Cache consistency note:** Multiple live instances for the same sub-table keep independent caches and may observe stale values. Reuse one table instance when possible.
+
+**Returns:**
+- `NanaSQLite`: A new instance targeting the specified table.
+
+**Example:**
 ```python
-    from validkit import v
-    with NanaSQLite("app.db", table="main") as main_db:
-        users_schema = {"name": v.str(), "age": v.int()}
-        users_db = main_db.table("users", validator=users_schema)
-        products_db = main_db.table("products")
-        users_db["user1"] = {"name": "Alice", "age": 30}
-        products_db["prod1"] = {"name": "Laptop"}
+from validkit import v
+
+db = NanaSQLite("app.db", validator={"name": v.str(), "age": v.int()})
+
+# Omit validator → inherits parent schema
+users_db = db.table("users")
+users_db["u1"] = {"name": "Alice", "age": 30}  # OK
+
+# Override with a table-specific schema
+scores_db = db.table("scores", validator={"score": v.float()})
+scores_db["s1"] = {"score": 9.5}  # OK
+
+# validator=None → disable validation for this table
+cache_db = db.table("cache", validator=None)
+cache_db["k"] = {"anything": True}  # OK (no schema check)
+
+# coerce=True → auto-convert values to the schema's expected types
+coerce_db = db.table("users2", validator={"age": v.int().coerce()}, coerce=True)
+coerce_db["u1"] = {"age": "30"}  # stored as {"age": 30}
 ```
-:::
 
 
 ---
@@ -281,10 +308,6 @@ def clear_cache() -> None
 def get_fresh(key: str, default: Any = None) -> Any
 ```
 
-`execute()`でDBを直接変更した後などに使用。
-
-通常の`get()`よりオーバーヘッドがあるため、
-
 #### Parameter
 
 | Parameter | Type | Description |
@@ -296,7 +319,7 @@ def get_fresh(key: str, default: Any = None) -> Any
 ::: tip Example
 ```python
     db.execute("UPDATE data SET value = ? WHERE key = ?", ('"new"', "key"))
-    value = db.get_fresh("key")  # DBから最新値を取得
+    value = db.get_fresh("key")
 ```
 :::
 
@@ -309,24 +332,41 @@ def get_fresh(key: str, default: Any = None) -> Any
 def batch_get(keys: list[str]) -> dict[str, Any]
 ```
 
-1回の `SELECT IN (...)` クエリで複数のキーをDBから取得する。
+Reads cached entries first and fetches missing keys in batches. A single call can see values from different points in time.
 
-#### Parameter
 
-| Parameter | Type | Description |
-|---|---|---|
-| `keys` | `list[str]` |  |
+---
 
-#### Returns
+### `batch_get_snapshot`
 
-**Type:** `dict[str, Any]`
-
-::: tip Example
 ```python
-    results = db.batch_get(["user1", "user2", "user3"])
-    print(results)  # {"user1": {...}, "user2": {...}}
+def batch_get_snapshot(keys: list[str], *, require_all: bool = False, chunk_size: int = 900) -> dict[str, Any]
 ```
-:::
+
+**1.8.0rc1 (release candidate).** Reads all keys from one SQLite snapshot, including across multiple queries. Bypasses the application cache and leaves it unchanged. The dictionary includes existing keys once each. Key order is unspecified. Stored JSON `null` appears as `None`. Set `require_all=True` to raise `KeyError` on the first missing key in input order. Use `chunk_size` (integer 1–900) to limit keys per query.
+
+```python
+quote = db.batch_get_snapshot(["price", "currency"], require_all=True)
+```
+
+Requires v1 immediate persistence and an idle connection. See [snapshot reads](/en/snapshot_reads.md) for supported modes, exceptions and examples.
+
+
+---
+
+### `batch_contains_snapshot`
+
+```python
+def batch_contains_snapshot(keys: list[str], *, chunk_size: int = 900) -> dict[str, bool]
+```
+
+**1.8.0rc1 (release candidate).** Checks key existence in one SQLite snapshot without decoding values or touching the cache. The result includes each distinct key once. Key order is unspecified. A stored `None` returns `True` and an absent key returns `False`. Use `chunk_size` (integer 1–900) to limit keys per query.
+
+```python
+flags = db.batch_contains_snapshot(["tax", "discount"])
+```
+
+Requires v1 immediate persistence and an idle connection. See [snapshot reads](/en/snapshot_reads.md) for supported modes, exceptions and examples.
 
 
 ---
@@ -359,10 +399,11 @@ Atomically apply a shallow dictionary merge and return the stored value.
 ### `flush`
 
 ```python
-def flush(wait: bool = False) -> None
+def flush(wait: bool = False, *, check_errors: bool = False) -> None
 ```
 
 [v2 Feature] Explicitly flush the v2 engine's background buffer and queue to SQLite.
+With wait=True, pass check_errors=True to raise on unresolved failures.
 If v2_mode is False, this operates as a no-op.
 
 
@@ -472,8 +513,6 @@ None
 ```python
 def batch_update_partial(mapping: dict[str, Any]) -> dict[str, str]
 ```
-
-`batch_update()` のアトミック契約は維持したまま、各キーを個別に準備し、
 
 #### Parameter
 
@@ -594,7 +633,6 @@ def transaction()
     with db.transaction():
         db.sql_insert("users", {"name": "Alice"})
         db.sql_insert("users", {"name": "Bob"})
-        # 自動的にコミット、例外時はロールバック
 ```
 :::
 
@@ -646,7 +684,7 @@ def sql_update(table_name: str, data: dict, where: str, parameters: tuple | None
 | `table_name` | `str` |  |
 | `data` | `dict` |  |
 | `where` | `str` |  |
-| `parameters` | `tuple | None` |  |
+| `parameters` | `tuple \| None` |  |
 
 #### Returns
 
@@ -677,7 +715,7 @@ def sql_delete(table_name: str, where: str, parameters: tuple | None = None) -> 
 |---|---|---|
 | `table_name` | `str` |  |
 | `where` | `str` |  |
-| `parameters` | `tuple | None` |  |
+| `parameters` | `tuple \| None` |  |
 
 #### Returns
 
@@ -702,8 +740,8 @@ def upsert(table_name: str | Any = None, data: Any = None, conflict_columns: lis
 
 | Parameter | Type | Description |
 |---|---|---|
-| `table_name` | `str | Any` |  |
-| `conflict_columns` | `list[str] | None` |  |
+| `table_name` | `str \| Any` |  |
+| `conflict_columns` | `list[str] \| None` |  |
 
 #### Returns
 
@@ -711,9 +749,7 @@ def upsert(table_name: str | Any = None, data: Any = None, conflict_columns: lis
 
 ::: tip Example
 ```python
-    # テーブル指定（標準）
     db.upsert("users", {"id": 1, "name": "Alice", "age": 25})
-    # キー/値指定 (v2互換)
     db.upsert("user:1", {"name": "Nana"})
 ```
 :::
@@ -733,15 +769,15 @@ def query(table_name: str | None = None, columns: list[str] | None = None, where
 
 | Parameter | Type | Description |
 |---|---|---|
-| `table_name` | `str | None` |  |
-| `columns` | `list[str] | None` |  |
-| `where` | `str | None` |  |
-| `parameters` | `tuple | None` |  |
-| `order_by` | `str | None` |  |
-| `limit` | `int | None` |  |
-| `strict_sql_validation` | `bool | None` |  |
-| `allowed_sql_functions` | `list[str] | None` |  |
-| `forbidden_sql_functions` | `list[str] | None` |  |
+| `table_name` | `str \| None` |  |
+| `columns` | `list[str] \| None` |  |
+| `where` | `str \| None` |  |
+| `parameters` | `tuple \| None` |  |
+| `order_by` | `str \| None` |  |
+| `limit` | `int \| None` |  |
+| `strict_sql_validation` | `bool \| None` |  |
+| `allowed_sql_functions` | `list[str] \| None` |  |
+| `forbidden_sql_functions` | `list[str] \| None` |  |
 | `override_allowed` | `bool` |  |
 
 #### Returns
@@ -750,12 +786,10 @@ def query(table_name: str | None = None, columns: list[str] | None = None, where
 
 ::: tip Example
 ```python
-    # デフォルトテーブルから全データ取得
     results = db.query()
 ```
 
 ```python
-    # 条件付き検索
     results = db.query(
         table_name="users",
         columns=["id", "name", "email"],
@@ -780,12 +814,12 @@ def count(table_name: str | None = None, where: str | None = None, parameters: t
 
 | Parameter | Type | Description |
 |---|---|---|
-| `table_name` | `str | None` |  |
-| `where` | `str | None` |  |
-| `parameters` | `tuple | None` |  |
-| `strict_sql_validation` | `bool | None` |  |
-| `allowed_sql_functions` | `list[str] | None` |  |
-| `forbidden_sql_functions` | `list[str] | None` |  |
+| `table_name` | `str \| None` |  |
+| `where` | `str \| None` |  |
+| `parameters` | `tuple \| None` |  |
+| `strict_sql_validation` | `bool \| None` |  |
+| `allowed_sql_functions` | `list[str] \| None` |  |
+| `forbidden_sql_functions` | `list[str] \| None` |  |
 | `override_allowed` | `bool` |  |
 
 ::: tip Example
@@ -810,7 +844,7 @@ def exists(table_name: str, where: str, parameters: tuple | None = None) -> bool
 |---|---|---|
 | `table_name` | `str` |  |
 | `where` | `str` |  |
-| `parameters` | `tuple | None` |  |
+| `parameters` | `tuple \| None` |  |
 
 #### Returns
 
@@ -836,17 +870,17 @@ def query_with_pagination(table_name: str | None = None, columns: list[str] | No
 
 | Parameter | Type | Description |
 |---|---|---|
-| `table_name` | `str | None` |  |
-| `columns` | `list[str] | None` |  |
-| `where` | `str | None` |  |
-| `parameters` | `tuple | None` |  |
-| `order_by` | `str | None` |  |
-| `limit` | `int | None` |  |
-| `offset` | `int | None` |  |
-| `group_by` | `str | None` |  |
-| `strict_sql_validation` | `bool | None` |  |
-| `allowed_sql_functions` | `list[str] | None` |  |
-| `forbidden_sql_functions` | `list[str] | None` |  |
+| `table_name` | `str \| None` |  |
+| `columns` | `list[str] \| None` |  |
+| `where` | `str \| None` |  |
+| `parameters` | `tuple \| None` |  |
+| `order_by` | `str \| None` |  |
+| `limit` | `int \| None` |  |
+| `offset` | `int \| None` |  |
+| `group_by` | `str \| None` |  |
+| `strict_sql_validation` | `bool \| None` |  |
+| `allowed_sql_functions` | `list[str] \| None` |  |
+| `forbidden_sql_functions` | `list[str] \| None` |  |
 | `override_allowed` | `bool` |  |
 
 #### Returns
@@ -855,13 +889,11 @@ def query_with_pagination(table_name: str | None = None, columns: list[str] | No
 
 ::: tip Example
 ```python
-    # ページネーション
     page2 = db.query_with_pagination("users",
         limit=10, offset=10, order_by="id ASC")
 ```
 
 ```python
-    # グループ集計
     stats = db.query_with_pagination("orders",
         columns=["user_id", "COUNT(*) as order_count"],
         group_by="user_id"
@@ -881,14 +913,13 @@ def execute(sql: str, parameters: tuple | None = None) -> apsw.Cursor
 ```
 
 .. warning::
-    キャッシュを更新するには `refresh()` を呼び出してください。
 
 #### Parameter
 
 | Parameter | Type | Description |
 |---|---|---|
 | `sql` | `str` |  |
-| `parameters` | `tuple | None` |  |
+| `parameters` | `tuple \| None` |  |
 
 #### Returns
 
@@ -906,7 +937,7 @@ def execute(sql: str, parameters: tuple | None = None) -> apsw.Cursor
 
 ```python
     db.execute("UPDATE data SET value = ? WHERE key = ?", ('"new"', "key"))
-    db.refresh("key")  # キャッシュを更新
+    db.refresh("key")
 ```
 :::
 
@@ -949,7 +980,7 @@ def fetch_one(sql: str, parameters: tuple | None = None) -> tuple | None
 | Parameter | Type | Description |
 |---|---|---|
 | `sql` | `str` |  |
-| `parameters` | `tuple | None` |  |
+| `parameters` | `tuple \| None` |  |
 
 #### Returns
 
@@ -976,7 +1007,7 @@ def fetch_all(sql: str, parameters: tuple | None = None) -> list[tuple]
 | Parameter | Type | Description |
 |---|---|---|
 | `sql` | `str` |  |
-| `parameters` | `tuple | None` |  |
+| `parameters` | `tuple \| None` |  |
 
 #### Returns
 
@@ -1008,7 +1039,7 @@ def create_table(table_name: str, columns: dict, if_not_exists: bool = True, pri
 | `table_name` | `str` |  |
 | `columns` | `dict` |  |
 | `if_not_exists` | `bool` |  |
-| `primary_key` | `str | None` |  |
+| `primary_key` | `str \| None` |  |
 
 ::: tip Example
 ```python
@@ -1180,7 +1211,7 @@ def get_table_schema(table_name: str | None = None) -> list[dict]
 
 | Parameter | Type | Description |
 |---|---|---|
-| `table_name` | `str | None` |  |
+| `table_name` | `str \| None` |  |
 
 #### Returns
 
@@ -1207,7 +1238,7 @@ def list_indexes(table_name: str | None = None) -> list[dict]
 
 | Parameter | Type | Description |
 |---|---|---|
-| `table_name` | `str | None` |  |
+| `table_name` | `str \| None` |  |
 
 #### Returns
 
@@ -1297,12 +1328,10 @@ def pragma(pragma_name: str, value: Any = None) -> Any
 
 ::: tip Example
 ```python
-    # 取得
     mode = db.pragma("journal_mode")
 ```
 
 ```python
-    # 設定
     db.pragma("foreign_keys", 1)
 ```
 :::
@@ -1323,7 +1352,7 @@ def backup(dest_path: str, *, verify: bool = True, flush: bool = True, allow_inc
 | Parameter | Type | Description |
 |---|---|---|
 | `dest_path` | `str` |  |
-| `verify` | `bool` | 作成したバックアップに ``PRAGMA integrity_check`` を実行する |
+| `verify` | `bool` |  |
 | `flush` | `bool` |  |
 | `allow_incomplete` | `bool` |  |
 
@@ -1386,7 +1415,7 @@ def get_model(key: str, model_class: type | None = None) -> Any
 | Parameter | Type | Description |
 |---|---|---|
 | `key` | `str` |  |
-| `model_class` | `type | None` |  |
+| `model_class` | `type \| None` |  |
 
 #### Returns
 
@@ -1531,11 +1560,37 @@ def get_by_path(key: str, path: str)
 
 ::: tip Example
 ```python
-    # 例: JSON列から特定のフィールドを取得
     db.get_by_path("Alice", "$.age")
     db.get_by_path("Bob", "$.score")
 ```
 :::
+
+
+---
+
+### `create_json_index`
+
+```python
+def create_json_index(path: str, *, order_by_key: bool = True, include_type: bool = False) -> str
+```
+
+Index a JSON field. Include its type to cover searches with ambiguous SQLite scalar values.
+
+
+---
+
+### `find_by`
+
+```python
+def find_by(path: str, value: str | int | float | None, *, limit: int = 100) -> list[str]
+```
+
+Find keys by scalar JSON value in key order.
+
+Booleans match only JSON booleans. Integer and real values compare numerically.
+None matches JSON null and missing paths. Non-finite filters are rejected.
+Reads SQLite rows visible to this connection.
+Call flush(wait=True, check_errors=True) first to include buffered writes.
 
 
 ---

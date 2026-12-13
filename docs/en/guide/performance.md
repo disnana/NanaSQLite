@@ -53,11 +53,16 @@ The **default behavior**. Data is cached in memory indefinitely once accessed.
 ### 3. TTL Cache (`CacheType.TTL`)
 **Introduced in v1.3.1**. Set an expiration time for data. `cache_persistence_ttl=True` enables automatic deletion from the DB.
 
-### ⚡ Speedup Options: `orjson` + `lru-dict`
-Accelerate JSON serialization (orjson) and cache operations (lru-dict).
+### LRU and JSON performance in 1.8.0rc1
+
+The `[speed]` extra installs `orjson`, `lru-dict` and `nanalib`. When you select `CacheType.LRU`, NanaSQLite uses `lru-dict` if available and otherwise uses `OrderedDict`. Measure cache hits and misses separately.
+
 ```bash
-pip install "nanasqlite[speed]"
+# Release candidate with optional speed dependencies
+python -m pip install "nanasqlite[speed]==1.8.0rc1"
 ```
+
+The default `json_backend="auto"` selects `orjson` when available and standard `json` otherwise. To compare the two, explicitly select each backend, record `db.json_backend` and remeasure read and write latency and storage size on representative data. See [choosing a JSON backend](../../site/en/json_compatibility.md) for conversion examples and security advisories.
 
 ### ⚡ Loading Methods
 1.  **bulk_load=True (at initialization)**: Loads all data into memory at startup.

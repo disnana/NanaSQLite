@@ -1,3 +1,7 @@
+---
+outline: [2, 3]
+---
+
 # 非同期 API リファレンス
 
 AsyncNanaSQLiteクラスの非同期メソッド一覧です。
@@ -5,61 +9,47 @@ AsyncNanaSQLiteクラスの非同期メソッド一覧です。
 ## AsyncNanaSQLite
 
 ```python
-class AsyncNanaSQLite(db_path: str, table: str = 'data', bulk_load: bool = False, optimize: bool = True, cache_size_mb: int = 64, max_workers: int = 5, strict_sql_validation: bool = True, validator: Any | None = None, coerce: bool = False, v2_mode: bool = False, v2_config: V2Config | None = None, **kwargs: Any) -> None
+class AsyncNanaSQLite(db_path: str, table: str = 'data', bulk_load: bool = False, optimize: bool = True, cache_size_mb: int = 64, max_workers: int = 5, strict_sql_validation: bool = True, validator: Any | None = None, coerce: bool = False, v2_mode: bool = False, v2_config: V2Config | None = None, *, json_backend: Literal['auto', 'json', 'orjson'] = 'auto', **kwargs: Any) -> None
 ```
 
-(最適化されたスレッドプールを使用するNanaSQLiteの非同期ラッパー)
+AsyncNanaSQLiteインターフェースを初期化します。
 
-データベース操作はすべて専用のスレッドプール内で実行され、非同期イベントループのブロックを防ぎます。
-これにより、FastAPIやaiohttpなどの非同期アプリケーションで安全に使用できます。
+`json_backend` はキーワード専用です。下記のうち署名にない項目（`lock_timeout` など）は `**kwargs` にキーワード引数として渡します。
 
-高負荷なシナリオにおいて最適な並行性とパフォーマンスを実現するため、
-カスタマイズ可能なスレッドプールを使用しています。
+**パラメータ:**
 
-#### 引数名
-
-| 引数名 | 型 | 説明 |
-|---|---|---|
-| `db_path` | `str` | SQLiteデータベースファイルのパス |
-| `table` | `str` | 使用するテーブル名 (デフォルト: "data") |
-| `bulk_load` | `bool` | Trueの場合、初期化時に全データをメモリに読み込む |
-| `optimize` | `bool` | Trueの場合、WALモードなど高速化設定を適用 |
-| `cache_size_mb` | `int` | SQLiteキャッシュサイズ（MB）、デフォルト64MB |
-| `max_workers` | `int` | スレッドプール内の最大ワーカー数（デフォルト: 5） |
-| `strict_sql_validation` | `bool` | Trueの場合、未許可の関数等を含むクエリを拒否 (v1.2.0) |
-| `validator` | `Any | None` | バリデーション用スキーマ |
-| `coerce` | `bool` |  |
-| `v2_mode` | `bool` | Trueの場合、新しいV2エンジンの試験的機能を使用する |
-| `v2_config` | `V2Config | None` | V2エンジンの構成オブジェクト **kwargs: その他の設定項目のための可変引数 (allowed_sql_functions, cache_ttl 等) |
-
-::: tip 使用例
-```python
-    async with AsyncNanaSQLite("mydata.db") as db:
-        await db.aset("config", {"theme": "dark"})
-        config = await db.aget("config")
-        print(config)
-```
-
-```python
-    # 高負荷環境向けの設定
-    async with AsyncNanaSQLite("mydata.db", max_workers=10) as db:
-        # 並行処理が多い場合に最適化
-        results = await asyncio.gather(*[db.aget(f"key_{i}") for i in range(100)])
-```
-
-:::
-
+- `db_path` (str): SQLiteデータベースファイルのパス。
+- `table` (str, 任意): ストレージに使用するテーブル名。デフォルトは `"data"`。
+- `json_backend`（キーワード専用、1.8.0rc1）— 既定の `"auto"` は `orjson` をインポートできればそれを使い、なければ標準の `json` を使います。`"json"` と `"orjson"` を明示できます。
+- `max_workers` (int, 任意): スレッドプールの最大スレッド数。デフォルトは `5`。
+  - 読み取り負荷が高い並行処理の場合、この値を増やします。
+- `read_pool_size` (int, 任意): 専用の読み取り専用接続プールのサイズ。デフォルトは `0`（無効）。
+  - スナップショット読み取りではプールを使わず、1 つのワーカーで主接続を使います。
+- `lock_timeout` (float | None, 任意): 内部ロック取得の最大待機秒数。指定時間内にロックを取得できない場合は `NanaSQLiteLockError` を送出します。`None`（デフォルト）は無制限待機。サブテーブルは親の設定を継承します。
+- `strict_sql_validation` など: `NanaSQLite` と同じセキュリティパラメータ。
+- `validator` (dict | Schema | None, 任意): validkit-py のバリデーションスキーマ。`NanaSQLite` の `validator` と同じ動作をします。書き込み時にスキーマ検証を行い、違反時は `NanaSQLiteValidationError` を送出します。使用には `pip install nanasqlite[validation]` が必要です。(v1.3.4b2以降)
+- `coerce` (bool, 任意): `True` の場合、validkit-py の変換済みの値をDBに保存します。**注意**: スキーマの各フィールドバリデーターに `.coerce()` が必要です（例: `v.int().coerce()`）。`validator` が設定されている場合のみ有効。デフォルトは `False`。(v1.3.4b2以降)
 
 ---
 
 ## コンストラクタ
+
+### `json_backend`
+
+```python
+db.json_backend
+```
+
+**読み取り専用（1.8.0rc1）**。選択された `"json"` または `"orjson"` を返します。`table()` で作った子テーブルも親の選択を継承します。`HAS_ORJSON` はインポート可否だけを示します。作成時に指定した `"orjson"` を利用できない場合は `ImportError`、無効な指定なら `NanaSQLiteValidationError` が発生します。標準の `json` の使用例とセキュリティ勧告は [JSON バックエンドの選択](/json_compatibility.md)を参照してください。
+
+---
 
 ## コアメソッド
 
 ### `close`
 
 ```python
-def close() -> None
+async def close() -> None
 ```
 
 
@@ -70,50 +60,19 @@ def close() -> None
 ### `table`
 
 ```python
-def table(table_name: str, validator: Any | None | EllipsisType = Ellipsis, coerce: bool | EllipsisType = Ellipsis, hooks: list[NanaHook] | None | EllipsisType = Ellipsis, warn_duplicate_table_instance: bool | EllipsisType = Ellipsis) -> AsyncNanaSQLite
+async def table(table_name: str, validator: Any | None | EllipsisType = Ellipsis, coerce: bool | EllipsisType = Ellipsis, hooks: list[NanaHook] | None | EllipsisType = Ellipsis, warn_duplicate_table_instance: bool | EllipsisType = Ellipsis) -> AsyncNanaSQLite
 ```
 
-非同期でサブテーブルのAsyncNanaSQLiteインスタンスを取得
+サブテーブル用の新しい `AsyncNanaSQLite` インスタンスを非同期に作成します。
+スレッドプールと接続は親と共有されます。
 
-既に初期化済みの親インスタンスから呼ばれることを想定しています。
-接続とエグゼキューターは親インスタンスと共有されます。
+**パラメータ:**
+- `table_name` (str): サブテーブルの名前。
+- `validator` (dict | Schema | None, 任意): このサブテーブル用の validkit-py スキーマ。省略時は親インスタンスのスキーマを自動継承。`None` を明示すると無効化。(v1.3.4b2以降)
+- `coerce` (bool, 任意): `True` の場合、このサブテーブルで自動変換を有効にします。省略時は親インスタンスの設定を引き継ぎます。(v1.3.4b2以降)
+- `warn_duplicate_table_instance` (bool | None, 任意): 同じDB・同じテーブルを指す生存中の `table()` インスタンスがある場合に警告します。意図的な場合は `False` を渡します。(v1.5.8以降)
 
-⚠️ 重要な注意事項:
-- 同じテーブルに対して複数のインスタンスを作成しないでください
-  各インスタンスは独立したキャッシュを持つため、キャッシュ不整合が発生します
-- 推奨: テーブルインスタンスを変数に保存して再利用してください
-
-非推奨:
-    sub2 = await db.table("users")  # キャッシュ不整合の原因
-
-推奨:
-    # users_dbを使い回す
-
-#### 引数名
-
-| 引数名 | 型 | 説明 |
-|---|---|---|
-| `table_name` | `str` | 取得するサブテーブル名 |
-| `validator` | `Any | None | EllipsisType` | このテーブル用の validkit-py スキーマ。 指定しない場合は親インスタンスのスキーマを引き継ぐ。 ``None`` を明示的に渡すとバリデーションなしで使用できる。 |
-| `coerce` | `bool | EllipsisType` | ``True`` の場合、validkit-py の自動変換機能を有効にする。 指定しない場合は親インスタンスの設定を引き継ぐ。 |
-| `hooks` | `list[NanaHook] | None | EllipsisType` | このテーブル用のフックのリスト。 指定しない場合は親インスタンスのフックを引き継ぐ。 ``None`` を明示的に渡すとフックなしで使用できる。 |
-| `warn_duplicate_table_instance` | `bool | EllipsisType` | 同じDB・同じテーブルの既存 table() インスタンスがある場合に警告する。 指定しない場合は親インスタンスの設定を引き継ぐ。 |
-
-#### 戻り値
-
-**Type:** `AsyncNanaSQLite`
-
-AsyncNanaSQLite: 指定したテーブルを操作するAsyncNanaSQLiteインスタンス
-
-::: tip 使用例
-```python
-    async with AsyncNanaSQLite("mydata.db", table="main") as db:
-        users_db = await db.table("users")
-        products_db = await db.table("products")
-        await users_db.aset("user1", {"name": "Alice"})
-        await products_db.aset("prod1", {"name": "Laptop"})
-```
-:::
+**キャッシュ整合性の注意:** 同じサブテーブルに対する複数の生存中インスタンスは独立したキャッシュを持つため、古い値を観測する可能性があります。可能な限り1つのテーブルインスタンスを再利用してください。
 
 
 ---
@@ -123,7 +82,7 @@ AsyncNanaSQLite: 指定したテーブルを操作するAsyncNanaSQLiteインス
 ### `get`
 
 ```python
-def get(key: str, default: Any = None) -> Any
+async def get(key: str, default: Any = None) -> Any
 ```
 
 非同期でキーの値を取得
@@ -152,7 +111,7 @@ def get(key: str, default: Any = None) -> Any
 ### `keys`
 
 ```python
-def keys() -> list[str]
+async def keys() -> list[str]
 ```
 
 非同期で全キーを取得
@@ -175,7 +134,7 @@ def keys() -> list[str]
 ### `values`
 
 ```python
-def values() -> list[Any]
+async def values() -> list[Any]
 ```
 
 非同期で全値を取得
@@ -198,7 +157,7 @@ def values() -> list[Any]
 ### `items`
 
 ```python
-def items() -> list[tuple[str, Any]]
+async def items() -> list[tuple[str, Any]]
 ```
 
 非同期で全アイテムを取得
@@ -221,7 +180,7 @@ def items() -> list[tuple[str, Any]]
 ### `to_dict`
 
 ```python
-def to_dict() -> dict
+async def to_dict() -> dict
 ```
 
 非同期で全データをPython dictとして取得
@@ -244,7 +203,7 @@ def to_dict() -> dict
 ### `copy`
 
 ```python
-def copy() -> dict
+async def copy() -> dict
 ```
 
 非同期で浅いコピーを作成
@@ -267,7 +226,7 @@ def copy() -> dict
 ### `clear_cache`
 
 ```python
-def clear_cache() -> None
+async def clear_cache() -> None
 ```
 
 aclear_cache のエイリアス
@@ -280,7 +239,7 @@ aclear_cache のエイリアス
 ### `aflush`
 
 ```python
-def aflush(wait: bool = False) -> None
+async def aflush(wait: bool = False, *, check_errors: bool = False) -> None
 ```
 
 [v2 Feature] 非同期でv2エンジンのバックグラウンドバッファとキューをSQLiteに明示的にフラッシュする。
@@ -298,7 +257,7 @@ v2_modeがFalseの場合は何もしない。
 ### `flush`
 
 ```python
-def flush(wait: bool = False) -> None
+async def flush(wait: bool = False, *, check_errors: bool = False) -> None
 ```
 
 [v2 Feature] 非同期でv2エンジンのバックグラウンドバッファとキューをSQLiteに明示的にフラッシュする。
@@ -316,7 +275,7 @@ v2_modeがFalseの場合は何もしない。
 ### `aget_dlq`
 
 ```python
-def aget_dlq() -> list[dict[str, Any]]
+async def aget_dlq() -> list[dict[str, Any]]
 ```
 
 [v2 Feature] 非同期でデッドレターキュー（DLQ）の内容を取得します。
@@ -334,7 +293,7 @@ v2モードが無効な場合は空のリストを返します。
 ### `get_dlq`
 
 ```python
-def get_dlq() -> list[dict[str, Any]]
+async def get_dlq() -> list[dict[str, Any]]
 ```
 
 [v2 Feature] 非同期でデッドレターキュー（DLQ）の内容を取得します。
@@ -352,7 +311,7 @@ v2モードが無効な場合は空のリストを返します。
 ### `aretry_dlq`
 
 ```python
-def aretry_dlq() -> None
+async def aretry_dlq() -> None
 ```
 
 [v2 Feature] 非同期でDLQ内の全アイテムを再試行キューに戻します。
@@ -370,7 +329,7 @@ v2モードが無効な場合は何もしません。
 ### `retry_dlq`
 
 ```python
-def retry_dlq() -> None
+async def retry_dlq() -> None
 ```
 
 [v2 Feature] 非同期でDLQ内の全アイテムを再試行キューに戻します。
@@ -388,7 +347,7 @@ v2モードが無効な場合は何もしません。
 ### `aclear_dlq`
 
 ```python
-def aclear_dlq() -> None
+async def aclear_dlq() -> None
 ```
 
 [v2 Feature] 非同期でDLQの内容をクリアします。
@@ -406,7 +365,7 @@ v2モードが無効な場合は何もしません。
 ### `clear_dlq`
 
 ```python
-def clear_dlq() -> None
+async def clear_dlq() -> None
 ```
 
 [v2 Feature] 非同期でDLQの内容をクリアします。
@@ -424,7 +383,7 @@ v2モードが無効な場合は何もしません。
 ### `aget_v2_metrics`
 
 ```python
-def aget_v2_metrics() -> dict[str, Any]
+async def aget_v2_metrics() -> dict[str, Any]
 ```
 
 [v2 Feature] 非同期でメトリクス情報を取得します( v2_enable_metrics=True 時のみ有効)。
@@ -443,7 +402,7 @@ v2モード自体またはメトリクスが無効な場合は空の辞書を返
 ### `get_v2_metrics`
 
 ```python
-def get_v2_metrics() -> dict[str, Any]
+async def get_v2_metrics() -> dict[str, Any]
 ```
 
 [v2 Feature] 非同期でメトリクス情報を取得します( v2_enable_metrics=True 時のみ有効)。
@@ -462,7 +421,7 @@ v2モード自体またはメトリクスが無効な場合は空の辞書を返
 ### `load_all`
 
 ```python
-def load_all() -> None
+async def load_all() -> None
 ```
 
 非同期で全データを一括ロード
@@ -479,7 +438,7 @@ def load_all() -> None
 ### `refresh`
 
 ```python
-def refresh(key: str | None = None) -> None
+async def refresh(key: str | None = None) -> None
 ```
 
 非同期でキャッシュを更新
@@ -488,7 +447,7 @@ def refresh(key: str | None = None) -> None
 
 | 引数名 | 型 | 説明 |
 |---|---|---|
-| `key` | `str | None` | 更新するキー（Noneの場合は全キャッシュ） |
+| `key` | `str \| None` | 更新するキー（Noneの場合は全キャッシュ） |
 
 ::: tip 使用例
 ```python
@@ -503,7 +462,7 @@ def refresh(key: str | None = None) -> None
 ### `is_cached`
 
 ```python
-def is_cached(key: str) -> bool
+async def is_cached(key: str) -> bool
 ```
 
 非同期でキーがキャッシュ済みか確認
@@ -532,7 +491,7 @@ def is_cached(key: str) -> bool
 ### `batch_update`
 
 ```python
-def batch_update(mapping: dict[str, Any]) -> None
+async def batch_update(mapping: dict[str, Any]) -> None
 ```
 
 非同期で一括書き込み（高速）
@@ -559,7 +518,7 @@ def batch_update(mapping: dict[str, Any]) -> None
 ### `batch_update_partial`
 
 ```python
-def batch_update_partial(mapping: dict[str, Any]) -> dict[str, str]
+async def batch_update_partial(mapping: dict[str, Any]) -> dict[str, str]
 ```
 
 非同期で一括書き込み（部分成功モード）
@@ -585,7 +544,7 @@ def batch_update_partial(mapping: dict[str, Any]) -> dict[str, str]
 ### `aincrement`
 
 ```python
-def aincrement(key: str, amount: int | float = 1, *, field: str | None = None, default: int | float | None = None) -> Any
+async def aincrement(key: str, amount: int | float = 1, *, field: str | None = None, default: int | float | None = None) -> Any
 ```
 
 
@@ -596,7 +555,7 @@ def aincrement(key: str, amount: int | float = 1, *, field: str | None = None, d
 ### `increment`
 
 ```python
-def increment(key: str, amount: int | float = 1, *, field: str | None = None, default: int | float | None = None) -> Any
+async def increment(key: str, amount: int | float = 1, *, field: str | None = None, default: int | float | None = None) -> Any
 ```
 
 
@@ -607,7 +566,7 @@ def increment(key: str, amount: int | float = 1, *, field: str | None = None, de
 ### `apatch`
 
 ```python
-def apatch(key: str, changes: dict[str, Any], *, create: bool = False) -> Any
+async def apatch(key: str, changes: dict[str, Any], *, create: bool = False) -> Any
 ```
 
 
@@ -618,7 +577,7 @@ def apatch(key: str, changes: dict[str, Any], *, create: bool = False) -> Any
 ### `patch`
 
 ```python
-def patch(key: str, changes: dict[str, Any], *, create: bool = False) -> Any
+async def patch(key: str, changes: dict[str, Any], *, create: bool = False) -> Any
 ```
 
 
@@ -629,7 +588,7 @@ def patch(key: str, changes: dict[str, Any], *, create: bool = False) -> Any
 ### `batch_delete`
 
 ```python
-def batch_delete(keys: list[str]) -> None
+async def batch_delete(keys: list[str]) -> None
 ```
 
 非同期で一括削除（高速）
@@ -652,7 +611,7 @@ def batch_delete(keys: list[str]) -> None
 ### `get_fresh`
 
 ```python
-def get_fresh(key: str, default: Any = None) -> Any
+async def get_fresh(key: str, default: Any = None) -> Any
 ```
 
 非同期でDBから直接読み込み、キャッシュを更新
@@ -677,12 +636,57 @@ DBから取得した最新の値
 
 ---
 
+### `abatch_get`
+
+```python
+async def abatch_get(keys: list[str]) -> dict[str, Any]
+```
+
+キャッシュを優先し、不足分をまとめて取得します。1 回の呼び出しでも異なる時点の値が混ざる場合があります。
+
+
+---
+
+### `abatch_get_snapshot`
+
+```python
+async def abatch_get_snapshot(keys: list[str], *, require_all: bool = False, chunk_size: int = 900) -> dict[str, Any]
+```
+
+**1.8.0rc1（リリース候補）**。SQL が複数に分かれても、最初の読み取り時点の値を返します。アプリケーションのキャッシュは参照も更新もしません。結果の辞書には存在するキーだけが 1 回ずつ入ります。キーの順序は保証されません。保存した JSON の `null` は `None` になります。`require_all=True` を指定すると、入力順で最初の欠損キーに対して `KeyError` が発生します。`chunk_size`（1〜900 の整数）でクエリごとのキー数を制限できます。
+
+```python
+quote = await db.abatch_get_snapshot(["price", "currency"], require_all=True)
+```
+
+v1 の即時保存を使い、同じ接続でのトランザクションとカーソルの読み取りを終了してから呼び出してください。対応する設定、例外、使用例は[スナップショット読み取り](/snapshot_reads.md)を参照してください。
+
+
+---
+
+### `abatch_contains_snapshot`
+
+```python
+async def abatch_contains_snapshot(keys: list[str], *, chunk_size: int = 900) -> dict[str, bool]
+```
+
+**1.8.0rc1（リリース候補）**。値のデコードとキャッシュ操作を省き、同じ読み取り時点でのキーの有無を返します。重複は 1 件にまとまり、キーの順序は保証されません。保存した `None` は `True`、欠損は `False` です。`chunk_size`（1〜900 の整数）でクエリごとのキー数を制限できます。
+
+```python
+flags = await db.abatch_contains_snapshot(["tax", "discount"])
+```
+
+v1 の即時保存を使い、同じ接続でのトランザクションとカーソルの読み取りを終了してから呼び出してください。対応する設定、例外、使用例は[スナップショット読み取り](/snapshot_reads.md)を参照してください。
+
+
+---
+
 ## トランザクション制御
 
 ### `begin_transaction`
 
 ```python
-def begin_transaction() -> None
+async def begin_transaction() -> None
 ```
 
 非同期でトランザクションを開始
@@ -705,7 +709,7 @@ def begin_transaction() -> None
 ### `commit`
 
 ```python
-def commit() -> None
+async def commit() -> None
 ```
 
 非同期でトランザクションをコミット
@@ -722,7 +726,7 @@ def commit() -> None
 ### `rollback`
 
 ```python
-def rollback() -> None
+async def rollback() -> None
 ```
 
 非同期でトランザクションをロールバック
@@ -739,7 +743,7 @@ def rollback() -> None
 ### `in_transaction`
 
 ```python
-def in_transaction() -> bool
+async def in_transaction() -> bool
 ```
 
 非同期でトランザクション状態を確認
@@ -785,7 +789,7 @@ def transaction()
 ### `upsert`
 
 ```python
-def upsert(table_name: str | None = None, data: dict[str, Any] | Any | None = None, *, conflict_columns: list[str] | None = None) -> None
+async def upsert(table_name: str | None = None, data: dict[str, Any] | Any | None = None, *, conflict_columns: list[str] | None = None) -> None
 ```
 
 非同期でUPSERT（存在すれば更新、なければ挿入）を実行します。
@@ -794,9 +798,9 @@ def upsert(table_name: str | None = None, data: dict[str, Any] | Any | None = No
 
 | 引数名 | 型 | 説明 |
 |---|---|---|
-| `table_name` | `str | None` | テーブル名（またはv2互換モード時のキー） |
-| `data` | `dict[str, Any] | Any | None` | 挿入・更新するデータ（またはv2互換モード時の値） |
-| `conflict_columns` | `list[str] | None` | 重複判定に使用するカラム名のリスト |
+| `table_name` | `str \| None` | テーブル名（またはv2互換モード時のキー） |
+| `data` | `dict[str, Any] \| Any \| None` | 挿入・更新するデータ（またはv2互換モード時の値） |
+| `conflict_columns` | `list[str] \| None` | 重複判定に使用するカラム名のリスト |
 
 ::: tip 使用例
 ```python
@@ -811,7 +815,7 @@ def upsert(table_name: str | None = None, data: dict[str, Any] | Any | None = No
 ### `sql_insert`
 
 ```python
-def sql_insert(table_name: str, data: dict) -> int
+async def sql_insert(table_name: str, data: dict) -> int
 ```
 
 非同期でdictから直接INSERT
@@ -845,7 +849,7 @@ def sql_insert(table_name: str, data: dict) -> int
 ### `sql_update`
 
 ```python
-def sql_update(table_name: str, data: dict, where: str, parameters: tuple | None = None) -> int
+async def sql_update(table_name: str, data: dict, where: str, parameters: tuple | None = None) -> int
 ```
 
 非同期でdictとwhere条件でUPDATE
@@ -857,7 +861,7 @@ def sql_update(table_name: str, data: dict, where: str, parameters: tuple | None
 | `table_name` | `str` | テーブル名 |
 | `data` | `dict` | 更新するカラム名と値のdict |
 | `where` | `str` | WHERE句の条件 |
-| `parameters` | `tuple | None` | WHERE句のパラメータ |
+| `parameters` | `tuple \| None` | WHERE句のパラメータ |
 
 #### 戻り値
 
@@ -881,7 +885,7 @@ def sql_update(table_name: str, data: dict, where: str, parameters: tuple | None
 ### `sql_delete`
 
 ```python
-def sql_delete(table_name: str, where: str, parameters: tuple | None = None) -> int
+async def sql_delete(table_name: str, where: str, parameters: tuple | None = None) -> int
 ```
 
 非同期でwhere条件でDELETE
@@ -892,7 +896,7 @@ def sql_delete(table_name: str, where: str, parameters: tuple | None = None) -> 
 |---|---|---|
 | `table_name` | `str` | テーブル名 |
 | `where` | `str` | WHERE句の条件 |
-| `parameters` | `tuple | None` | WHERE句のパラメータ |
+| `parameters` | `tuple \| None` | WHERE句のパラメータ |
 
 #### 戻り値
 
@@ -914,7 +918,7 @@ def sql_delete(table_name: str, where: str, parameters: tuple | None = None) -> 
 ### `query`
 
 ```python
-def query(table_name: str | None = None, columns: list[str] | None = None, where: str | None = None, parameters: tuple | None = None, order_by: str | None = None, limit: int | None = None, strict_sql_validation: bool | None = None, allowed_sql_functions: list[str] | None = None, forbidden_sql_functions: list[str] | None = None, override_allowed: bool = False) -> list[dict]
+async def query(table_name: str | None = None, columns: list[str] | None = None, where: str | None = None, parameters: tuple | None = None, order_by: str | None = None, limit: int | None = None, strict_sql_validation: bool | None = None, allowed_sql_functions: list[str] | None = None, forbidden_sql_functions: list[str] | None = None, override_allowed: bool = False) -> list[dict]
 ```
 
 非同期でSELECTクエリを実行
@@ -923,15 +927,15 @@ def query(table_name: str | None = None, columns: list[str] | None = None, where
 
 | 引数名 | 型 | 説明 |
 |---|---|---|
-| `table_name` | `str | None` | テーブル名 |
-| `columns` | `list[str] | None` | 取得するカラムのリスト |
-| `where` | `str | None` | WHERE句の条件 |
-| `parameters` | `tuple | None` | WHERE句のパラメータ |
-| `order_by` | `str | None` | ORDER BY句 |
-| `limit` | `int | None` | LIMIT句 |
-| `strict_sql_validation` | `bool | None` | Trueの場合、未許可の関数等を含むクエリを拒否 |
-| `allowed_sql_functions` | `list[str] | None` | このクエリで一時的に許可するSQL関数のリスト |
-| `forbidden_sql_functions` | `list[str] | None` | このクエリで一時的に禁止するSQL関数のリスト |
+| `table_name` | `str \| None` | テーブル名 |
+| `columns` | `list[str] \| None` | 取得するカラムのリスト |
+| `where` | `str \| None` | WHERE句の条件 |
+| `parameters` | `tuple \| None` | WHERE句のパラメータ |
+| `order_by` | `str \| None` | ORDER BY句 |
+| `limit` | `int \| None` | LIMIT句 |
+| `strict_sql_validation` | `bool \| None` | Trueの場合、未許可の関数等を含むクエリを拒否 |
+| `allowed_sql_functions` | `list[str] \| None` | このクエリで一時的に許可するSQL関数のリスト |
+| `forbidden_sql_functions` | `list[str] \| None` | このクエリで一時的に禁止するSQL関数のリスト |
 | `override_allowed` | `bool` | Trueの場合、インスタンス許可設定を無視 |
 
 #### 戻り値
@@ -959,7 +963,7 @@ def query(table_name: str | None = None, columns: list[str] | None = None, where
 ### `query_with_pagination`
 
 ```python
-def query_with_pagination(table_name: str | None = None, columns: list[str] | None = None, where: str | None = None, parameters: tuple | None = None, order_by: str | None = None, limit: int | None = None, offset: int | None = None, group_by: str | None = None, strict_sql_validation: bool | None = None, allowed_sql_functions: list[str] | None = None, forbidden_sql_functions: list[str] | None = None, override_allowed: bool = False) -> list[dict]
+async def query_with_pagination(table_name: str | None = None, columns: list[str] | None = None, where: str | None = None, parameters: tuple | None = None, order_by: str | None = None, limit: int | None = None, offset: int | None = None, group_by: str | None = None, strict_sql_validation: bool | None = None, allowed_sql_functions: list[str] | None = None, forbidden_sql_functions: list[str] | None = None, override_allowed: bool = False) -> list[dict]
 ```
 
 非同期で拡張されたクエリを実行
@@ -968,17 +972,17 @@ def query_with_pagination(table_name: str | None = None, columns: list[str] | No
 
 | 引数名 | 型 | 説明 |
 |---|---|---|
-| `table_name` | `str | None` | テーブル名 |
-| `columns` | `list[str] | None` | 取得するカラム |
-| `where` | `str | None` | WHERE句 |
-| `parameters` | `tuple | None` | パラメータ |
-| `order_by` | `str | None` | ORDER BY句 |
-| `limit` | `int | None` | LIMIT句 |
-| `offset` | `int | None` | OFFSET句 |
-| `group_by` | `str | None` | GROUP BY句 |
-| `strict_sql_validation` | `bool | None` | Trueの場合、未許可の関数等を含むクエリを拒否 |
-| `allowed_sql_functions` | `list[str] | None` | このクエリで一時的に許可するSQL関数のリスト |
-| `forbidden_sql_functions` | `list[str] | None` | このクエリで一時的に禁止するSQL関数のリスト |
+| `table_name` | `str \| None` | テーブル名 |
+| `columns` | `list[str] \| None` | 取得するカラム |
+| `where` | `str \| None` | WHERE句 |
+| `parameters` | `tuple \| None` | パラメータ |
+| `order_by` | `str \| None` | ORDER BY句 |
+| `limit` | `int \| None` | LIMIT句 |
+| `offset` | `int \| None` | OFFSET句 |
+| `group_by` | `str \| None` | GROUP BY句 |
+| `strict_sql_validation` | `bool \| None` | Trueの場合、未許可の関数等を含むクエリを拒否 |
+| `allowed_sql_functions` | `list[str] \| None` | このクエリで一時的に許可するSQL関数のリスト |
+| `forbidden_sql_functions` | `list[str] \| None` | このクエリで一時的に禁止するSQL関数のリスト |
 | `override_allowed` | `bool` | Trueの場合、インスタンス許可設定を無視 |
 
 #### 戻り値
@@ -1007,7 +1011,7 @@ def query_with_pagination(table_name: str | None = None, columns: list[str] | No
 ### `count`
 
 ```python
-def count(table_name: str | None = None, where: str | None = None, parameters: tuple | None = None, strict_sql_validation: bool | None = None, allowed_sql_functions: list[str] | None = None, forbidden_sql_functions: list[str] | None = None, override_allowed: bool = False) -> int
+async def count(table_name: str | None = None, where: str | None = None, parameters: tuple | None = None, strict_sql_validation: bool | None = None, allowed_sql_functions: list[str] | None = None, forbidden_sql_functions: list[str] | None = None, override_allowed: bool = False) -> int
 ```
 
 非同期でレコード数を取得
@@ -1016,12 +1020,12 @@ def count(table_name: str | None = None, where: str | None = None, parameters: t
 
 | 引数名 | 型 | 説明 |
 |---|---|---|
-| `table_name` | `str | None` | テーブル名 |
-| `where` | `str | None` | WHERE句の条件 |
-| `parameters` | `tuple | None` | WHERE句のパラメータ |
-| `strict_sql_validation` | `bool | None` | Trueの場合、未許可の関数等を含むクエリを拒否 |
-| `allowed_sql_functions` | `list[str] | None` | このクエリで一時的に許可するSQL関数のリスト |
-| `forbidden_sql_functions` | `list[str] | None` | このクエリで一時的に禁止するSQL関数のリスト |
+| `table_name` | `str \| None` | テーブル名 |
+| `where` | `str \| None` | WHERE句の条件 |
+| `parameters` | `tuple \| None` | WHERE句のパラメータ |
+| `strict_sql_validation` | `bool \| None` | Trueの場合、未許可の関数等を含むクエリを拒否 |
+| `allowed_sql_functions` | `list[str] \| None` | このクエリで一時的に許可するSQL関数のリスト |
+| `forbidden_sql_functions` | `list[str] \| None` | このクエリで一時的に禁止するSQL関数のリスト |
 | `override_allowed` | `bool` | Trueの場合、インスタンス許可設定を無視 |
 
 #### 戻り値
@@ -1044,7 +1048,7 @@ def count(table_name: str | None = None, where: str | None = None, parameters: t
 ### `execute`
 
 ```python
-def execute(sql: str, parameters: tuple | None = None) -> Any
+async def execute(sql: str, parameters: tuple | None = None) -> Any
 ```
 
 非同期でSQLを直接実行
@@ -1054,7 +1058,7 @@ def execute(sql: str, parameters: tuple | None = None) -> Any
 | 引数名 | 型 | 説明 |
 |---|---|---|
 | `sql` | `str` | 実行するSQL文 |
-| `parameters` | `tuple | None` | SQLのパラメータ |
+| `parameters` | `tuple \| None` | SQLのパラメータ |
 
 #### 戻り値
 
@@ -1072,7 +1076,7 @@ APSWのCursorオブジェクト
 ### `execute_many`
 
 ```python
-def execute_many(sql: str, parameters_list: list[tuple]) -> None
+async def execute_many(sql: str, parameters_list: list[tuple]) -> None
 ```
 
 非同期でSQLを複数のパラメータで一括実行
@@ -1099,7 +1103,7 @@ def execute_many(sql: str, parameters_list: list[tuple]) -> None
 ### `fetch_one`
 
 ```python
-def fetch_one(sql: str, parameters: tuple | None = None) -> tuple | None
+async def fetch_one(sql: str, parameters: tuple | None = None) -> tuple | None
 ```
 
 非同期でSQLを実行して1行取得
@@ -1109,7 +1113,7 @@ def fetch_one(sql: str, parameters: tuple | None = None) -> tuple | None
 | 引数名 | 型 | 説明 |
 |---|---|---|
 | `sql` | `str` | 実行するSQL文 |
-| `parameters` | `tuple | None` | SQLのパラメータ |
+| `parameters` | `tuple \| None` | SQLのパラメータ |
 
 #### 戻り値
 
@@ -1129,7 +1133,7 @@ def fetch_one(sql: str, parameters: tuple | None = None) -> tuple | None
 ### `fetch_all`
 
 ```python
-def fetch_all(sql: str, parameters: tuple | None = None) -> list[tuple]
+async def fetch_all(sql: str, parameters: tuple | None = None) -> list[tuple]
 ```
 
 非同期でSQLを実行して全行取得
@@ -1139,7 +1143,7 @@ def fetch_all(sql: str, parameters: tuple | None = None) -> list[tuple]
 | 引数名 | 型 | 説明 |
 |---|---|---|
 | `sql` | `str` | 実行するSQL文 |
-| `parameters` | `tuple | None` | SQLのパラメータ |
+| `parameters` | `tuple \| None` | SQLのパラメータ |
 
 #### 戻り値
 
@@ -1161,7 +1165,7 @@ def fetch_all(sql: str, parameters: tuple | None = None) -> list[tuple]
 ### `create_table`
 
 ```python
-def create_table(table_name: str, columns: dict, if_not_exists: bool = True, primary_key: str | None = None) -> None
+async def create_table(table_name: str, columns: dict, if_not_exists: bool = True, primary_key: str | None = None) -> None
 ```
 
 非同期でテーブルを作成
@@ -1173,7 +1177,7 @@ def create_table(table_name: str, columns: dict, if_not_exists: bool = True, pri
 | `table_name` | `str` | テーブル名 |
 | `columns` | `dict` | カラム定義のdict |
 | `if_not_exists` | `bool` | Trueの場合、存在しない場合のみ作成 |
-| `primary_key` | `str | None` | プライマリキーのカラム名 |
+| `primary_key` | `str \| None` | プライマリキーのカラム名 |
 
 ::: tip 使用例
 ```python
@@ -1191,7 +1195,7 @@ def create_table(table_name: str, columns: dict, if_not_exists: bool = True, pri
 ### `create_index`
 
 ```python
-def create_index(index_name: str, table_name: str, columns: list[str], unique: bool = False, if_not_exists: bool = True) -> None
+async def create_index(index_name: str, table_name: str, columns: list[str], unique: bool = False, if_not_exists: bool = True) -> None
 ```
 
 非同期でインデックスを作成
@@ -1218,7 +1222,7 @@ def create_index(index_name: str, table_name: str, columns: list[str], unique: b
 ### `table_exists`
 
 ```python
-def table_exists(table_name: str) -> bool
+async def table_exists(table_name: str) -> bool
 ```
 
 非同期でテーブルの存在確認
@@ -1247,7 +1251,7 @@ def table_exists(table_name: str) -> bool
 ### `list_tables`
 
 ```python
-def list_tables() -> list[str]
+async def list_tables() -> list[str]
 ```
 
 非同期でデータベース内の全テーブル一覧を取得
@@ -1270,7 +1274,7 @@ def list_tables() -> list[str]
 ### `drop_table`
 
 ```python
-def drop_table(table_name: str, if_exists: bool = True) -> None
+async def drop_table(table_name: str, if_exists: bool = True) -> None
 ```
 
 非同期でテーブルを削除
@@ -1294,7 +1298,7 @@ def drop_table(table_name: str, if_exists: bool = True) -> None
 ### `drop_index`
 
 ```python
-def drop_index(index_name: str, if_exists: bool = True) -> None
+async def drop_index(index_name: str, if_exists: bool = True) -> None
 ```
 
 非同期でインデックスを削除
@@ -1320,7 +1324,7 @@ def drop_index(index_name: str, if_exists: bool = True) -> None
 ### `vacuum`
 
 ```python
-def vacuum() -> None
+async def vacuum() -> None
 ```
 
 非同期でデータベースを最適化（VACUUM実行）
@@ -1339,7 +1343,7 @@ def vacuum() -> None
 ### `set_model`
 
 ```python
-def set_model(key: str, model: Any) -> None
+async def set_model(key: str, model: Any) -> None
 ```
 
 非同期でPydanticモデルを保存
@@ -1368,7 +1372,7 @@ def set_model(key: str, model: Any) -> None
 ### `get_model`
 
 ```python
-def get_model(key: str, model_class: type = None) -> Any
+async def get_model(key: str, model_class: type = None) -> Any
 ```
 
 非同期でPydanticモデルを取得
@@ -1398,7 +1402,7 @@ Pydanticモデルのインスタンス
 ### `add_hook`
 
 ```python
-def add_hook(hook: NanaHook) -> None
+async def add_hook(hook: NanaHook) -> None
 ```
 
 #### 引数名
@@ -1414,7 +1418,7 @@ def add_hook(hook: NanaHook) -> None
 ### `aget_status`
 
 ```python
-def aget_status() -> dict[str, Any]
+async def aget_status() -> dict[str, Any]
 ```
 
 
@@ -1425,7 +1429,7 @@ def aget_status() -> dict[str, Any]
 ### `aget_dlq_summary`
 
 ```python
-def aget_dlq_summary() -> list[dict[str, Any]]
+async def aget_dlq_summary() -> list[dict[str, Any]]
 ```
 
 
@@ -1436,7 +1440,7 @@ def aget_dlq_summary() -> list[dict[str, Any]]
 ### `aiter_items`
 
 ```python
-def aiter_items(batch_size: int = 1000) -> AsyncIterator[tuple[str, Any]]
+async def aiter_items(batch_size: int = 1000) -> AsyncIterator[tuple[str, Any]]
 ```
 
 
@@ -1447,7 +1451,7 @@ def aiter_items(batch_size: int = 1000) -> AsyncIterator[tuple[str, Any]]
 ### `aget`
 
 ```python
-def aget(key: str, default: Any = None) -> Any
+async def aget(key: str, default: Any = None) -> Any
 ```
 
 非同期でキーの値を取得
@@ -1476,7 +1480,7 @@ def aget(key: str, default: Any = None) -> Any
 ### `aset`
 
 ```python
-def aset(key: str, value: Any) -> None
+async def aset(key: str, value: Any) -> None
 ```
 
 非同期でキーに値を設定
@@ -1500,7 +1504,7 @@ def aset(key: str, value: Any) -> None
 ### `adelete`
 
 ```python
-def adelete(key: str) -> None
+async def adelete(key: str) -> None
 ```
 
 非同期でキーを削除
@@ -1527,7 +1531,7 @@ def adelete(key: str) -> None
 ### `acontains`
 
 ```python
-def acontains(key: str) -> bool
+async def acontains(key: str) -> bool
 ```
 
 非同期でキーの存在確認
@@ -1557,7 +1561,7 @@ def acontains(key: str) -> bool
 ### `contains`
 
 ```python
-def contains(key: str) -> bool
+async def contains(key: str) -> bool
 ```
 
 非同期でキーの存在確認
@@ -1587,7 +1591,7 @@ def contains(key: str) -> bool
 ### `alen`
 
 ```python
-def alen() -> int
+async def alen() -> int
 ```
 
 非同期でデータベースの件数を取得
@@ -1610,7 +1614,7 @@ def alen() -> int
 ### `akeys`
 
 ```python
-def akeys() -> list[str]
+async def akeys() -> list[str]
 ```
 
 非同期で全キーを取得
@@ -1633,7 +1637,7 @@ def akeys() -> list[str]
 ### `avalues`
 
 ```python
-def avalues() -> list[Any]
+async def avalues() -> list[Any]
 ```
 
 非同期で全値を取得
@@ -1656,7 +1660,7 @@ def avalues() -> list[Any]
 ### `aitems`
 
 ```python
-def aitems() -> list[tuple[str, Any]]
+async def aitems() -> list[tuple[str, Any]]
 ```
 
 非同期で全アイテムを取得
@@ -1679,7 +1683,7 @@ def aitems() -> list[tuple[str, Any]]
 ### `apop`
 
 ```python
-def apop(key: str, *args) -> Any
+async def apop(key: str, *args) -> Any
 ```
 
 非同期でキーを削除して値を返す
@@ -1707,7 +1711,7 @@ def apop(key: str, *args) -> Any
 ### `aupdate`
 
 ```python
-def aupdate(mapping: dict | None = None, **kwargs) -> None
+async def aupdate(mapping: dict | None = None, **kwargs) -> None
 ```
 
 非同期で複数のキーを更新
@@ -1716,7 +1720,7 @@ def aupdate(mapping: dict | None = None, **kwargs) -> None
 
 | 引数名 | 型 | 説明 |
 |---|---|---|
-| `mapping` | `dict | None` | 更新するキーと値のdict **kwargs: キーワード引数として渡す更新 |
+| `mapping` | `dict \| None` | 更新するキーと値のdict **kwargs: キーワード引数として渡す更新 |
 
 ::: tip 使用例
 ```python
@@ -1731,7 +1735,7 @@ def aupdate(mapping: dict | None = None, **kwargs) -> None
 ### `aclear`
 
 ```python
-def aclear() -> None
+async def aclear() -> None
 ```
 
 非同期で全データを削除
@@ -1748,7 +1752,7 @@ def aclear() -> None
 ### `asetdefault`
 
 ```python
-def asetdefault(key: str, default: Any = None) -> Any
+async def asetdefault(key: str, default: Any = None) -> Any
 ```
 
 非同期でキーが存在しない場合のみ値を設定
@@ -1776,7 +1780,7 @@ def asetdefault(key: str, default: Any = None) -> Any
 ### `aload_all`
 
 ```python
-def aload_all() -> None
+async def aload_all() -> None
 ```
 
 非同期で全データを一括ロード
@@ -1793,7 +1797,7 @@ def aload_all() -> None
 ### `arefresh`
 
 ```python
-def arefresh(key: str | None = None) -> None
+async def arefresh(key: str | None = None) -> None
 ```
 
 非同期でキャッシュを更新
@@ -1802,7 +1806,7 @@ def arefresh(key: str | None = None) -> None
 
 | 引数名 | 型 | 説明 |
 |---|---|---|
-| `key` | `str | None` | 更新するキー（Noneの場合は全キャッシュ） |
+| `key` | `str \| None` | 更新するキー（Noneの場合は全キャッシュ） |
 
 ::: tip 使用例
 ```python
@@ -1817,7 +1821,7 @@ def arefresh(key: str | None = None) -> None
 ### `ais_cached`
 
 ```python
-def ais_cached(key: str) -> bool
+async def ais_cached(key: str) -> bool
 ```
 
 非同期でキーがキャッシュ済みか確認
@@ -1846,7 +1850,7 @@ def ais_cached(key: str) -> bool
 ### `abatch_update`
 
 ```python
-def abatch_update(mapping: dict[str, Any]) -> None
+async def abatch_update(mapping: dict[str, Any]) -> None
 ```
 
 非同期で一括書き込み（高速）
@@ -1873,7 +1877,7 @@ def abatch_update(mapping: dict[str, Any]) -> None
 ### `abatch_update_partial`
 
 ```python
-def abatch_update_partial(mapping: dict[str, Any]) -> dict[str, str]
+async def abatch_update_partial(mapping: dict[str, Any]) -> dict[str, str]
 ```
 
 非同期で一括書き込み（部分成功モード）
@@ -1899,7 +1903,7 @@ def abatch_update_partial(mapping: dict[str, Any]) -> dict[str, str]
 ### `abatch_delete`
 
 ```python
-def abatch_delete(keys: list[str]) -> None
+async def abatch_delete(keys: list[str]) -> None
 ```
 
 非同期で一括削除（高速）
@@ -1922,7 +1926,7 @@ def abatch_delete(keys: list[str]) -> None
 ### `ato_dict`
 
 ```python
-def ato_dict() -> dict
+async def ato_dict() -> dict
 ```
 
 非同期で全データをPython dictとして取得
@@ -1945,7 +1949,7 @@ def ato_dict() -> dict
 ### `acopy`
 
 ```python
-def acopy() -> dict
+async def acopy() -> dict
 ```
 
 非同期で浅いコピーを作成
@@ -1968,7 +1972,7 @@ def acopy() -> dict
 ### `aget_fresh`
 
 ```python
-def aget_fresh(key: str, default: Any = None) -> Any
+async def aget_fresh(key: str, default: Any = None) -> Any
 ```
 
 非同期でDBから直接読み込み、キャッシュを更新
@@ -1993,39 +1997,10 @@ DBから取得した最新の値
 
 ---
 
-### `abatch_get`
-
-```python
-def abatch_get(keys: list[str]) -> dict[str, Any]
-```
-
-非同期で複数のキーを一度に取得
-
-#### 引数名
-
-| 引数名 | 型 | 説明 |
-|---|---|---|
-| `keys` | `list[str]` | 取得するキーのリスト |
-
-#### 戻り値
-
-**Type:** `dict[str, Any]`
-
-取得に成功したキーと値の dict
-
-::: tip 使用例
-```python
-    results = await db.abatch_get(["key1", "key2"])
-```
-:::
-
-
----
-
 ### `aset_model`
 
 ```python
-def aset_model(key: str, model: Any) -> None
+async def aset_model(key: str, model: Any) -> None
 ```
 
 非同期でPydanticモデルを保存
@@ -2054,7 +2029,7 @@ def aset_model(key: str, model: Any) -> None
 ### `aget_model`
 
 ```python
-def aget_model(key: str, model_class: type = None) -> Any
+async def aget_model(key: str, model_class: type = None) -> Any
 ```
 
 非同期でPydanticモデルを取得
@@ -2082,7 +2057,7 @@ Pydanticモデルのインスタンス
 ### `aexecute`
 
 ```python
-def aexecute(sql: str, parameters: tuple | None = None) -> Any
+async def aexecute(sql: str, parameters: tuple | None = None) -> Any
 ```
 
 非同期でSQLを直接実行
@@ -2092,7 +2067,7 @@ def aexecute(sql: str, parameters: tuple | None = None) -> Any
 | 引数名 | 型 | 説明 |
 |---|---|---|
 | `sql` | `str` | 実行するSQL文 |
-| `parameters` | `tuple | None` | SQLのパラメータ |
+| `parameters` | `tuple \| None` | SQLのパラメータ |
 
 #### 戻り値
 
@@ -2110,7 +2085,7 @@ APSWのCursorオブジェクト
 ### `aexecute_many`
 
 ```python
-def aexecute_many(sql: str, parameters_list: list[tuple]) -> None
+async def aexecute_many(sql: str, parameters_list: list[tuple]) -> None
 ```
 
 非同期でSQLを複数のパラメータで一括実行
@@ -2137,7 +2112,7 @@ def aexecute_many(sql: str, parameters_list: list[tuple]) -> None
 ### `afetch_one`
 
 ```python
-def afetch_one(sql: str, parameters: tuple | None = None) -> tuple | None
+async def afetch_one(sql: str, parameters: tuple | None = None) -> tuple | None
 ```
 
 非同期でSQLを実行して1行取得
@@ -2147,7 +2122,7 @@ def afetch_one(sql: str, parameters: tuple | None = None) -> tuple | None
 | 引数名 | 型 | 説明 |
 |---|---|---|
 | `sql` | `str` | 実行するSQL文 |
-| `parameters` | `tuple | None` | SQLのパラメータ |
+| `parameters` | `tuple \| None` | SQLのパラメータ |
 
 #### 戻り値
 
@@ -2167,7 +2142,7 @@ def afetch_one(sql: str, parameters: tuple | None = None) -> tuple | None
 ### `afetch_all`
 
 ```python
-def afetch_all(sql: str, parameters: tuple | None = None) -> list[tuple]
+async def afetch_all(sql: str, parameters: tuple | None = None) -> list[tuple]
 ```
 
 非同期でSQLを実行して全行取得
@@ -2177,7 +2152,7 @@ def afetch_all(sql: str, parameters: tuple | None = None) -> list[tuple]
 | 引数名 | 型 | 説明 |
 |---|---|---|
 | `sql` | `str` | 実行するSQL文 |
-| `parameters` | `tuple | None` | SQLのパラメータ |
+| `parameters` | `tuple \| None` | SQLのパラメータ |
 
 #### 戻り値
 
@@ -2197,7 +2172,7 @@ def afetch_all(sql: str, parameters: tuple | None = None) -> list[tuple]
 ### `acreate_table`
 
 ```python
-def acreate_table(table_name: str, columns: dict, if_not_exists: bool = True, primary_key: str | None = None) -> None
+async def acreate_table(table_name: str, columns: dict, if_not_exists: bool = True, primary_key: str | None = None) -> None
 ```
 
 非同期でテーブルを作成
@@ -2209,7 +2184,7 @@ def acreate_table(table_name: str, columns: dict, if_not_exists: bool = True, pr
 | `table_name` | `str` | テーブル名 |
 | `columns` | `dict` | カラム定義のdict |
 | `if_not_exists` | `bool` | Trueの場合、存在しない場合のみ作成 |
-| `primary_key` | `str | None` | プライマリキーのカラム名 |
+| `primary_key` | `str \| None` | プライマリキーのカラム名 |
 
 ::: tip 使用例
 ```python
@@ -2227,7 +2202,7 @@ def acreate_table(table_name: str, columns: dict, if_not_exists: bool = True, pr
 ### `acreate_index`
 
 ```python
-def acreate_index(index_name: str, table_name: str, columns: list[str], unique: bool = False, if_not_exists: bool = True) -> None
+async def acreate_index(index_name: str, table_name: str, columns: list[str], unique: bool = False, if_not_exists: bool = True) -> None
 ```
 
 非同期でインデックスを作成
@@ -2251,10 +2226,32 @@ def acreate_index(index_name: str, table_name: str, columns: list[str], unique: 
 
 ---
 
+### `create_json_index`
+
+```python
+async def create_json_index(path: str, *, order_by_key: bool = True, include_type: bool = False) -> str
+```
+
+
+
+
+---
+
+### `find_by`
+
+```python
+async def find_by(path: str, value: str | int | float | None, *, limit: int = 100) -> list[str]
+```
+
+
+
+
+---
+
 ### `aquery`
 
 ```python
-def aquery(table_name: str | None = None, columns: list[str] | None = None, where: str | None = None, parameters: tuple | None = None, order_by: str | None = None, limit: int | None = None, strict_sql_validation: bool | None = None, allowed_sql_functions: list[str] | None = None, forbidden_sql_functions: list[str] | None = None, override_allowed: bool = False) -> list[dict]
+async def aquery(table_name: str | None = None, columns: list[str] | None = None, where: str | None = None, parameters: tuple | None = None, order_by: str | None = None, limit: int | None = None, strict_sql_validation: bool | None = None, allowed_sql_functions: list[str] | None = None, forbidden_sql_functions: list[str] | None = None, override_allowed: bool = False) -> list[dict]
 ```
 
 非同期でSELECTクエリを実行
@@ -2263,15 +2260,15 @@ def aquery(table_name: str | None = None, columns: list[str] | None = None, wher
 
 | 引数名 | 型 | 説明 |
 |---|---|---|
-| `table_name` | `str | None` | テーブル名 |
-| `columns` | `list[str] | None` | 取得するカラムのリスト |
-| `where` | `str | None` | WHERE句の条件 |
-| `parameters` | `tuple | None` | WHERE句のパラメータ |
-| `order_by` | `str | None` | ORDER BY句 |
-| `limit` | `int | None` | LIMIT句 |
-| `strict_sql_validation` | `bool | None` | Trueの場合、未許可の関数等を含むクエリを拒否 |
-| `allowed_sql_functions` | `list[str] | None` | このクエリで一時的に許可するSQL関数のリスト |
-| `forbidden_sql_functions` | `list[str] | None` | このクエリで一時的に禁止するSQL関数のリスト |
+| `table_name` | `str \| None` | テーブル名 |
+| `columns` | `list[str] \| None` | 取得するカラムのリスト |
+| `where` | `str \| None` | WHERE句の条件 |
+| `parameters` | `tuple \| None` | WHERE句のパラメータ |
+| `order_by` | `str \| None` | ORDER BY句 |
+| `limit` | `int \| None` | LIMIT句 |
+| `strict_sql_validation` | `bool \| None` | Trueの場合、未許可の関数等を含むクエリを拒否 |
+| `allowed_sql_functions` | `list[str] \| None` | このクエリで一時的に許可するSQL関数のリスト |
+| `forbidden_sql_functions` | `list[str] \| None` | このクエリで一時的に禁止するSQL関数のリスト |
 | `override_allowed` | `bool` | Trueの場合、インスタンス許可設定を無視 |
 
 #### 戻り値
@@ -2299,7 +2296,7 @@ def aquery(table_name: str | None = None, columns: list[str] | None = None, wher
 ### `aquery_with_pagination`
 
 ```python
-def aquery_with_pagination(table_name: str | None = None, columns: list[str] | None = None, where: str | None = None, parameters: tuple | None = None, order_by: str | None = None, limit: int | None = None, offset: int | None = None, group_by: str | None = None, strict_sql_validation: bool | None = None, allowed_sql_functions: list[str] | None = None, forbidden_sql_functions: list[str] | None = None, override_allowed: bool = False) -> list[dict]
+async def aquery_with_pagination(table_name: str | None = None, columns: list[str] | None = None, where: str | None = None, parameters: tuple | None = None, order_by: str | None = None, limit: int | None = None, offset: int | None = None, group_by: str | None = None, strict_sql_validation: bool | None = None, allowed_sql_functions: list[str] | None = None, forbidden_sql_functions: list[str] | None = None, override_allowed: bool = False) -> list[dict]
 ```
 
 非同期で拡張されたクエリを実行
@@ -2308,17 +2305,17 @@ def aquery_with_pagination(table_name: str | None = None, columns: list[str] | N
 
 | 引数名 | 型 | 説明 |
 |---|---|---|
-| `table_name` | `str | None` | テーブル名 |
-| `columns` | `list[str] | None` | 取得するカラム |
-| `where` | `str | None` | WHERE句 |
-| `parameters` | `tuple | None` | パラメータ |
-| `order_by` | `str | None` | ORDER BY句 |
-| `limit` | `int | None` | LIMIT句 |
-| `offset` | `int | None` | OFFSET句 |
-| `group_by` | `str | None` | GROUP BY句 |
-| `strict_sql_validation` | `bool | None` | Trueの場合、未許可の関数等を含むクエリを拒否 |
-| `allowed_sql_functions` | `list[str] | None` | このクエリで一時的に許可するSQL関数のリスト |
-| `forbidden_sql_functions` | `list[str] | None` | このクエリで一時的に禁止するSQL関数のリスト |
+| `table_name` | `str \| None` | テーブル名 |
+| `columns` | `list[str] \| None` | 取得するカラム |
+| `where` | `str \| None` | WHERE句 |
+| `parameters` | `tuple \| None` | パラメータ |
+| `order_by` | `str \| None` | ORDER BY句 |
+| `limit` | `int \| None` | LIMIT句 |
+| `offset` | `int \| None` | OFFSET句 |
+| `group_by` | `str \| None` | GROUP BY句 |
+| `strict_sql_validation` | `bool \| None` | Trueの場合、未許可の関数等を含むクエリを拒否 |
+| `allowed_sql_functions` | `list[str] \| None` | このクエリで一時的に許可するSQL関数のリスト |
+| `forbidden_sql_functions` | `list[str] \| None` | このクエリで一時的に禁止するSQL関数のリスト |
 | `override_allowed` | `bool` | Trueの場合、インスタンス許可設定を無視 |
 
 #### 戻り値
@@ -2347,7 +2344,7 @@ def aquery_with_pagination(table_name: str | None = None, columns: list[str] | N
 ### `atable_exists`
 
 ```python
-def atable_exists(table_name: str) -> bool
+async def atable_exists(table_name: str) -> bool
 ```
 
 非同期でテーブルの存在確認
@@ -2376,7 +2373,7 @@ def atable_exists(table_name: str) -> bool
 ### `alist_tables`
 
 ```python
-def alist_tables() -> list[str]
+async def alist_tables() -> list[str]
 ```
 
 非同期でデータベース内の全テーブル一覧を取得
@@ -2399,7 +2396,7 @@ def alist_tables() -> list[str]
 ### `adrop_table`
 
 ```python
-def adrop_table(table_name: str, if_exists: bool = True) -> None
+async def adrop_table(table_name: str, if_exists: bool = True) -> None
 ```
 
 非同期でテーブルを削除
@@ -2423,7 +2420,7 @@ def adrop_table(table_name: str, if_exists: bool = True) -> None
 ### `asql_insert`
 
 ```python
-def asql_insert(table_name: str, data: dict) -> int
+async def asql_insert(table_name: str, data: dict) -> int
 ```
 
 非同期でdictから直接INSERT
@@ -2457,7 +2454,7 @@ def asql_insert(table_name: str, data: dict) -> int
 ### `asql_update`
 
 ```python
-def asql_update(table_name: str, data: dict, where: str, parameters: tuple | None = None) -> int
+async def asql_update(table_name: str, data: dict, where: str, parameters: tuple | None = None) -> int
 ```
 
 非同期でdictとwhere条件でUPDATE
@@ -2469,7 +2466,7 @@ def asql_update(table_name: str, data: dict, where: str, parameters: tuple | Non
 | `table_name` | `str` | テーブル名 |
 | `data` | `dict` | 更新するカラム名と値のdict |
 | `where` | `str` | WHERE句の条件 |
-| `parameters` | `tuple | None` | WHERE句のパラメータ |
+| `parameters` | `tuple \| None` | WHERE句のパラメータ |
 
 #### 戻り値
 
@@ -2493,7 +2490,7 @@ def asql_update(table_name: str, data: dict, where: str, parameters: tuple | Non
 ### `asql_delete`
 
 ```python
-def asql_delete(table_name: str, where: str, parameters: tuple | None = None) -> int
+async def asql_delete(table_name: str, where: str, parameters: tuple | None = None) -> int
 ```
 
 非同期でwhere条件でDELETE
@@ -2504,7 +2501,7 @@ def asql_delete(table_name: str, where: str, parameters: tuple | None = None) ->
 |---|---|---|
 | `table_name` | `str` | テーブル名 |
 | `where` | `str` | WHERE句の条件 |
-| `parameters` | `tuple | None` | WHERE句のパラメータ |
+| `parameters` | `tuple \| None` | WHERE句のパラメータ |
 
 #### 戻り値
 
@@ -2524,7 +2521,7 @@ def asql_delete(table_name: str, where: str, parameters: tuple | None = None) ->
 ### `acount`
 
 ```python
-def acount(table_name: str | None = None, where: str | None = None, parameters: tuple | None = None, strict_sql_validation: bool | None = None, allowed_sql_functions: list[str] | None = None, forbidden_sql_functions: list[str] | None = None, override_allowed: bool = False) -> int
+async def acount(table_name: str | None = None, where: str | None = None, parameters: tuple | None = None, strict_sql_validation: bool | None = None, allowed_sql_functions: list[str] | None = None, forbidden_sql_functions: list[str] | None = None, override_allowed: bool = False) -> int
 ```
 
 非同期でレコード数を取得
@@ -2533,12 +2530,12 @@ def acount(table_name: str | None = None, where: str | None = None, parameters: 
 
 | 引数名 | 型 | 説明 |
 |---|---|---|
-| `table_name` | `str | None` | テーブル名 |
-| `where` | `str | None` | WHERE句の条件 |
-| `parameters` | `tuple | None` | WHERE句のパラメータ |
-| `strict_sql_validation` | `bool | None` | Trueの場合、未許可の関数等を含むクエリを拒否 |
-| `allowed_sql_functions` | `list[str] | None` | このクエリで一時的に許可するSQL関数のリスト |
-| `forbidden_sql_functions` | `list[str] | None` | このクエリで一時的に禁止するSQL関数のリスト |
+| `table_name` | `str \| None` | テーブル名 |
+| `where` | `str \| None` | WHERE句の条件 |
+| `parameters` | `tuple \| None` | WHERE句のパラメータ |
+| `strict_sql_validation` | `bool \| None` | Trueの場合、未許可の関数等を含むクエリを拒否 |
+| `allowed_sql_functions` | `list[str] \| None` | このクエリで一時的に許可するSQL関数のリスト |
+| `forbidden_sql_functions` | `list[str] \| None` | このクエリで一時的に禁止するSQL関数のリスト |
 | `override_allowed` | `bool` | Trueの場合、インスタンス許可設定を無視 |
 
 #### 戻り値
@@ -2559,7 +2556,7 @@ def acount(table_name: str | None = None, where: str | None = None, parameters: 
 ### `avacuum`
 
 ```python
-def avacuum() -> None
+async def avacuum() -> None
 ```
 
 非同期でデータベースを最適化（VACUUM実行）
@@ -2576,7 +2573,7 @@ def avacuum() -> None
 ### `aclear_cache`
 
 ```python
-def aclear_cache() -> None
+async def aclear_cache() -> None
 ```
 
 メモリキャッシュをクリア (非同期)
@@ -2589,7 +2586,7 @@ DBのデータは削除せず、メモリ上のキャッシュのみ破棄しま
 ### `atable`
 
 ```python
-def atable(table_name: str, validator: Any | None | EllipsisType = Ellipsis, coerce: bool | EllipsisType = Ellipsis, hooks: list[NanaHook] | None | EllipsisType = Ellipsis, warn_duplicate_table_instance: bool | EllipsisType = Ellipsis) -> AsyncNanaSQLite
+async def atable(table_name: str, validator: Any | None | EllipsisType = Ellipsis, coerce: bool | EllipsisType = Ellipsis, hooks: list[NanaHook] | None | EllipsisType = Ellipsis, warn_duplicate_table_instance: bool | EllipsisType = Ellipsis) -> AsyncNanaSQLite
 ```
 
 非同期でサブテーブルのAsyncNanaSQLiteインスタンスを取得
@@ -2613,10 +2610,10 @@ def atable(table_name: str, validator: Any | None | EllipsisType = Ellipsis, coe
 | 引数名 | 型 | 説明 |
 |---|---|---|
 | `table_name` | `str` | 取得するサブテーブル名 |
-| `validator` | `Any | None | EllipsisType` | このテーブル用の validkit-py スキーマ。 指定しない場合は親インスタンスのスキーマを引き継ぐ。 ``None`` を明示的に渡すとバリデーションなしで使用できる。 |
-| `coerce` | `bool | EllipsisType` | ``True`` の場合、validkit-py の自動変換機能を有効にする。 指定しない場合は親インスタンスの設定を引き継ぐ。 |
-| `hooks` | `list[NanaHook] | None | EllipsisType` | このテーブル用のフックのリスト。 指定しない場合は親インスタンスのフックを引き継ぐ。 ``None`` を明示的に渡すとフックなしで使用できる。 |
-| `warn_duplicate_table_instance` | `bool | EllipsisType` | 同じDB・同じテーブルの既存 table() インスタンスがある場合に警告する。 指定しない場合は親インスタンスの設定を引き継ぐ。 |
+| `validator` | `Any \| None \| EllipsisType` | このテーブル用の validkit-py スキーマ。 指定しない場合は親インスタンスのスキーマを引き継ぐ。 ``None`` を明示的に渡すとバリデーションなしで使用できる。 |
+| `coerce` | `bool \| EllipsisType` | ``True`` の場合、validkit-py の自動変換機能を有効にする。 指定しない場合は親インスタンスの設定を引き継ぐ。 |
+| `hooks` | `list[NanaHook] \| None \| EllipsisType` | このテーブル用のフックのリスト。 指定しない場合は親インスタンスのフックを引き継ぐ。 ``None`` を明示的に渡すとフックなしで使用できる。 |
+| `warn_duplicate_table_instance` | `bool \| EllipsisType` | 同じDB・同じテーブルの既存 table() インスタンスがある場合に警告する。 指定しない場合は親インスタンスの設定を引き継ぐ。 |
 
 #### 戻り値
 
@@ -2640,7 +2637,7 @@ AsyncNanaSQLite: 指定したテーブルを操作するAsyncNanaSQLiteインス
 ### `abackup`
 
 ```python
-def abackup(target_path: str, *, verify: bool = True, flush: bool = True, allow_incomplete: bool = False) -> None
+async def abackup(target_path: str, *, verify: bool = True, flush: bool = True, allow_incomplete: bool = False) -> None
 ```
 
 非同期でデータベースを指定のパスにバックアップします。
@@ -2661,7 +2658,7 @@ def abackup(target_path: str, *, verify: bool = True, flush: bool = True, allow_
 ### `arestore`
 
 ```python
-def arestore(source_path: str) -> None
+async def arestore(source_path: str) -> None
 ```
 
 非同期で指定のパスからデータベースをリストアします。
@@ -2679,7 +2676,7 @@ def arestore(source_path: str) -> None
 ### `apragma`
 
 ```python
-def apragma(pragma_name: str, value: Any = None) -> Any
+async def apragma(pragma_name: str, value: Any = None) -> Any
 ```
 
 非同期で PRAGMA を実行します。
@@ -2701,7 +2698,7 @@ PRAGMAの結果
 ### `aget_table_schema`
 
 ```python
-def aget_table_schema(table_name: str | None = None) -> list[dict]
+async def aget_table_schema(table_name: str | None = None) -> list[dict]
 ```
 
 非同期でテーブルのスキーマ情報を取得します。
@@ -2710,7 +2707,7 @@ def aget_table_schema(table_name: str | None = None) -> list[dict]
 
 | 引数名 | 型 | 説明 |
 |---|---|---|
-| `table_name` | `str | None` | 対象のテーブル名（Noneの場合は自身のテーブル） |
+| `table_name` | `str \| None` | 対象のテーブル名（Noneの場合は自身のテーブル） |
 
 #### 戻り値
 
@@ -2724,7 +2721,7 @@ def aget_table_schema(table_name: str | None = None) -> list[dict]
 ### `alist_indexes`
 
 ```python
-def alist_indexes(table_name: str | None = None) -> list[str]
+async def alist_indexes(table_name: str | None = None) -> list[str]
 ```
 
 非同期でテーブルのインデックス一覧を取得します。
@@ -2733,7 +2730,7 @@ def alist_indexes(table_name: str | None = None) -> list[str]
 
 | 引数名 | 型 | 説明 |
 |---|---|---|
-| `table_name` | `str | None` | 対象のテーブル名（Noneの場合は自身のテーブル） |
+| `table_name` | `str \| None` | 対象のテーブル名（Noneの場合は自身のテーブル） |
 
 #### 戻り値
 
@@ -2747,7 +2744,7 @@ def alist_indexes(table_name: str | None = None) -> list[str]
 ### `aalter_table_add_column`
 
 ```python
-def aalter_table_add_column(table_name: str, column_name: str, column_type: str) -> None
+async def aalter_table_add_column(table_name: str, column_name: str, column_type: str) -> None
 ```
 
 非同期でテーブルにカラムを追加します。
@@ -2767,7 +2764,7 @@ def aalter_table_add_column(table_name: str, column_name: str, column_type: str)
 ### `aupsert`
 
 ```python
-def aupsert(table_name: str | Any = None, data: Any = None, conflict_columns: list[str] | None = None) -> int | None
+async def aupsert(table_name: str | Any = None, data: Any = None, conflict_columns: list[str] | None = None) -> int | None
 ```
 
 非同期で UPSERT 操作を実行します。
@@ -2776,9 +2773,9 @@ def aupsert(table_name: str | Any = None, data: Any = None, conflict_columns: li
 
 | 引数名 | 型 | 説明 |
 |---|---|---|
-| `table_name` | `str | Any` | テーブル名、または第2引数がNoneの場合はキー名 |
+| `table_name` | `str \| Any` | テーブル名、または第2引数がNoneの場合はキー名 |
 | `data` |  | カラム名と値のdict、または第1引数がキー名の場合は値 |
-| `conflict_columns` | `list[str] | None` | 競合判定に使用するカラム（Noneの場合はINSERT OR REPLACE） |
+| `conflict_columns` | `list[str] \| None` | 競合判定に使用するカラム（Noneの場合はINSERT OR REPLACE） |
 
 #### 戻り値
 

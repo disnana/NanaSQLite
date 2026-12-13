@@ -54,19 +54,16 @@ The **default behavior**. Once accessed, data is cached in memory indefinitely.
 - **Usage**: Specify `cache_strategy=CacheType.LRU, cache_size=1000`.
 - **Pros**: Keeps memory usage predictable and capped.
 
-### ⚡ Speedup Options: `orjson` + `lru-dict`
+### LRU and JSON performance in 1.8.0rc1
 
-You can leverage **orjson** to significantly accelerate JSON serialization and deserialization.
-
-- **orjson**: Typically **3x to 5x faster** than the standard `json` module.
-- **lru-dict**: A high-performance LRU data structure implemented as a C-extension.
+The `[speed]` extra installs `orjson`, `lru-dict` and `nanalib`. When you select `CacheType.LRU`, NanaSQLite uses `lru-dict` if available and otherwise uses `OrderedDict`. Measure cache hits and misses separately.
 
 ```bash
-# Recommendation: Use quotes to prevent shell interpretation of brackets
-pip install "nanasqlite[speed]"
+# Release candidate with optional speed dependencies
+python -m pip install "nanasqlite[speed]==1.8.0rc1"
 ```
 
-NanaSQLite automatically detects and uses these if available. Otherwise, it falls back to standard library equivalents (`json`, `OrderedDict`).
+The default `json_backend="auto"` selects `orjson` when available and standard `json` otherwise. To compare the two, explicitly select each backend, record `db.json_backend` and remeasure read and write latency and storage size on representative data. See [choosing a JSON backend](./json_compatibility.md) for conversion examples and security advisories.
 
 ### 3. TTL Cache (`CacheType.TTL`)
 **Introduced in v1.3.1**. Set an expiration time for data to automatically invalidate old entries.
