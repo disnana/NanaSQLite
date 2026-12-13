@@ -79,4 +79,4 @@ Checks and cache use share a lock. Transactional entries are not reused, protect
 
 Auto mode supports immediate persistence, including normal TTL/LRU caches and encryption. It rejects v2, memory-first and persistence TTL, avoiding conflicts with unsaved values and expiration management. Polling costs extra time, and own-connection writes also invalidate caches; retain manual mode for the fastest cached reads.
 
-To combine related keys in one result, use [snapshot reads](./snapshot_reads.md) in 1.8.0.dev0. The first read determines the snapshot across all SQL chunks. Ordinary `auto` checks continue to work independently on later cached reads.
+To combine related keys in one result, use [snapshot reads](./snapshot_reads.md) in 1.8.0rc1. The first read determines the snapshot across all SQL chunks. Ordinary `auto` checks continue to work independently on later cached reads.

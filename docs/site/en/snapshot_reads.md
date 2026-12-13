@@ -1,6 +1,6 @@
 # Snapshot reads
 
-**Available in 1.8.0.dev0 (unreleased).** Combining an old price with a new currency can produce a quote that never existed. Write the pair in one `batch_update()` call and read it in one `batch_get_snapshot()` call.
+**Available in 1.8.0rc1 (unpublished release candidate).** Combining an old price with a new currency can produce a quote that never existed. Write the pair in one `batch_update()` call and read it in one `batch_get_snapshot()` call.
 
 ## Choose a read operation
 
@@ -93,6 +93,8 @@ Pass all related keys in a single `await`. Each call gets its own snapshot, even
 - Even on a warm cache, this operation reads the database and keeps the entire result in memory. A long read can delay WAL checkpoints. Request only the keys you need. For a consistent full export, use a [backup](./operations.md).
 
 ## Handling errors
+
+If a single interruption occurs just after the transaction starts or during rollback, the method releases the read transaction and propagates the exception. An interrupted rollback is retried once if the transaction is still open.
 
 Both methods validate even an empty list (`[]`). Errors propagate to the caller. The method never silently falls back to a cached read.
 

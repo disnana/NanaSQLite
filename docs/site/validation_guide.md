@@ -21,6 +21,8 @@
 pip install nanasqlite[validation]
 ```
 
+`validator` に `None` 以外を指定すると、作成時に `validkit-py` が使えるかを確認します。1.8.0rc1 では `AsyncNanaSQLite` も同期版と同じく、利用できなければ最初の操作を待たずに `ImportError` を送出します。既定の `validator=None` では追加のインストールは不要です。
+
 実行時には、オプション依存が利用可能かどうかを確認できます。
 
 ```python

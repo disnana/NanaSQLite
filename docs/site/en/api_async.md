@@ -1,3 +1,7 @@
+---
+outline: [2, 3]
+---
+
 # Asynchronous API Reference
 
 Reference for the asynchronous AsyncNanaSQLite class.
@@ -8,49 +12,23 @@ Reference for the asynchronous AsyncNanaSQLite class.
 class AsyncNanaSQLite(db_path: str, table: str = 'data', bulk_load: bool = False, optimize: bool = True, cache_size_mb: int = 64, max_workers: int = 5, strict_sql_validation: bool = True, validator: Any | None = None, coerce: bool = False, v2_mode: bool = False, v2_config: V2Config | None = None, *, json_backend: Literal['auto', 'json', 'orjson'] = 'auto', **kwargs: Any) -> None
 ```
 
-Async wrapper for NanaSQLite with optimized thread pool executor.
+Initializes the AsyncNanaSQLite interface.
 
-All database operations are executed in a dedicated thread pool executor to prevent
-blocking the async event loop. This allows NanaSQLite to be used safely
-in async applications like FastAPI, aiohttp, etc.
+Pass `json_backend` by keyword. Other options listed below that do not appear in the signature, such as `lock_timeout`, are accepted as keywords through `**kwargs`.
 
-The implementation uses a configurable thread pool for optimal concurrency
-and performance in high-load scenarios.
+**Parameters:**
 
-#### Parameter
-
-| Parameter | Type | Description |
-|---|---|---|
-| `db_path` | `str` |  |
-| `table` | `str` |  |
-| `bulk_load` | `bool` |  |
-| `optimize` | `bool` |  |
-| `cache_size_mb` | `int` |  |
-| `max_workers` | `int` |  |
-| `strict_sql_validation` | `bool` |  |
-| `validator` | `Any | None` |  |
-| `coerce` | `bool` |  |
-| `v2_mode` | `bool` |  |
-| `v2_config` | `V2Config | None` |  |
-| `json_backend` | `Literal['auto', 'json', 'orjson']` | "auto" (default) uses orjson when available, otherwise json. Select "json" for the standard library or "orjson" to require the optional package. |
-
-::: tip Example
-```python
-    async with AsyncNanaSQLite("mydata.db") as db:
-        await db.aset("config", {"theme": "dark"})
-        config = await db.aget("config")
-        print(config)
-```
-
-```python
-    # 高負荷環境向けの設定
-    async with AsyncNanaSQLite("mydata.db", max_workers=10) as db:
-        # 並行処理が多い場合に最適化
-        results = await asyncio.gather(*[db.aget(f"key_{i}") for i in range(100)])
-```
-
-:::
-
+- `db_path` (str): Path to the SQLite database file.
+- `table` (str, optional): Table name to use for storage. Defaults to `"data"`.
+- `json_backend` (keyword-only, 1.8.0rc1) — `"auto"` (default) uses `orjson` if importable, otherwise standard `json`. Set `"json"` or `"orjson"` to require a specific backend.
+- `max_workers` (int, optional): Maximum number of threads in the thread pool. Defaults to `5`.
+  - Increase this for high-concurrency read workloads.
+- `read_pool_size` (int, optional): Size of the dedicated read-only connection pool. Defaults to `0` (disabled).
+  - Snapshot reads use the main connection in a single worker even when a pool is configured.
+- `lock_timeout` (float | None, optional): Maximum number of seconds to wait for the internal lock. If the lock cannot be acquired within this time, `NanaSQLiteLockError` is raised. `None` (default) waits indefinitely. Sub-tables inherit the parent setting.
+- `strict_sql_validation`, `allowed_sql_functions`, etc.: Same security parameters as `NanaSQLite`.
+- `validator` (dict | Schema | None, optional): A validkit-py validation schema. Behaves identically to the `validator` parameter of `NanaSQLite`. Validates values on every write and raises `NanaSQLiteValidationError` on schema violations. Requires `pip install nanasqlite[validation]`. (v1.3.4b2+)
+- `coerce` (bool, optional): When `True`, the coerced/converted value returned by validkit-py is stored instead of the original. **Important**: Field validators in the schema must also have `.coerce()` (e.g., `v.int().coerce()`) for type conversion to occur. Only has effect when `validator` is also set. Defaults to `False`. (v1.3.4b2+)
 
 ---
 
@@ -62,7 +40,7 @@ and performance in high-load scenarios.
 db.json_backend
 ```
 
-**Read-only, 1.8.0.dev0.** Reports the selected backend, `"json"` or `"orjson"`. Child tables created with `table()` inherit it. `HAS_ORJSON` only reports whether `orjson` is importable. Opening with `json_backend="orjson"` raises `ImportError` when unavailable. Invalid settings raise `NanaSQLiteValidationError`. See [choosing a JSON backend](/en/json_compatibility.md) for the standard-library example, exceptions and advisories.
+**Read-only, 1.8.0rc1.** Reports the selected backend, `"json"` or `"orjson"`. Child tables created with `table()` inherit it. `HAS_ORJSON` only reports whether `orjson` is importable. Opening with `json_backend="orjson"` raises `ImportError` when unavailable. Invalid settings raise `NanaSQLiteValidationError`. See [choosing a JSON backend](/en/json_compatibility.md) for the standard-library example, exceptions and advisories.
 
 ---
 
@@ -71,7 +49,7 @@ db.json_backend
 ### `close`
 
 ```python
-def close() -> None
+async def close() -> None
 ```
 
 Drain accepted work and close; caller cancellation is shielded.
@@ -82,36 +60,19 @@ Drain accepted work and close; caller cancellation is shielded.
 ### `table`
 
 ```python
-def table(table_name: str, validator: Any | None | EllipsisType = Ellipsis, coerce: bool | EllipsisType = Ellipsis, hooks: list[NanaHook] | None | EllipsisType = Ellipsis, warn_duplicate_table_instance: bool | EllipsisType = Ellipsis) -> AsyncNanaSQLite
+async def table(table_name: str, validator: Any | None | EllipsisType = Ellipsis, coerce: bool | EllipsisType = Ellipsis, hooks: list[NanaHook] | None | EllipsisType = Ellipsis, warn_duplicate_table_instance: bool | EllipsisType = Ellipsis) -> AsyncNanaSQLite
 ```
 
-sub1 = await db.table("users")
+Asynchronously creates a new `AsyncNanaSQLite` instance for a sub-table.
+Shares the thread pool and connection with the parent.
 
-    users_db = await db.table("users")
+**Parameters:**
+- `table_name` (str): The name of the sub-table.
+- `validator` (dict | Schema | None, optional): A validkit-py schema for this sub-table. When omitted, the parent's schema is inherited automatically. Pass `None` explicitly to disable validation for this sub-table. (v1.3.4b2+)
+- `coerce` (bool, optional): When `True`, enables auto-conversion for this sub-table. When omitted, the parent's `coerce` setting is inherited automatically. (v1.3.4b2+)
+- `warn_duplicate_table_instance` (bool | None, optional): Warns when another live `table()` instance targets the same database and table. Pass `False` when intentional. (v1.5.8+)
 
-#### Parameter
-
-| Parameter | Type | Description |
-|---|---|---|
-| `table_name` | `str` |  |
-| `validator` | `Any | None | EllipsisType` |  |
-| `coerce` | `bool | EllipsisType` | ``True`` の場合、validkit-py の自動変換機能を有効にする。 ``None`` を明示的に渡すとフックなしで使用できる。 |
-| `hooks` | `list[NanaHook] | None | EllipsisType` |  |
-| `warn_duplicate_table_instance` | `bool | EllipsisType` |  |
-
-#### Returns
-
-**Type:** `AsyncNanaSQLite`
-
-::: tip Example
-```python
-    async with AsyncNanaSQLite("mydata.db", table="main") as db:
-        users_db = await db.table("users")
-        products_db = await db.table("products")
-        await users_db.aset("user1", {"name": "Alice"})
-        await products_db.aset("prod1", {"name": "Laptop"})
-```
-:::
+**Cache consistency note:** Multiple live instances for the same sub-table keep independent caches and may observe stale values. Reuse one table instance when possible.
 
 
 ---
@@ -121,7 +82,7 @@ sub1 = await db.table("users")
 ### `get`
 
 ```python
-def get(key: str, default: Any = None) -> Any
+async def get(key: str, default: Any = None) -> Any
 ```
 
 #### Parameter
@@ -145,7 +106,7 @@ def get(key: str, default: Any = None) -> Any
 ### `keys`
 
 ```python
-def keys() -> list[str]
+async def keys() -> list[str]
 ```
 
 #### Returns
@@ -164,7 +125,7 @@ def keys() -> list[str]
 ### `values`
 
 ```python
-def values() -> list[Any]
+async def values() -> list[Any]
 ```
 
 #### Returns
@@ -183,7 +144,7 @@ def values() -> list[Any]
 ### `items`
 
 ```python
-def items() -> list[tuple[str, Any]]
+async def items() -> list[tuple[str, Any]]
 ```
 
 #### Returns
@@ -202,7 +163,7 @@ def items() -> list[tuple[str, Any]]
 ### `to_dict`
 
 ```python
-def to_dict() -> dict
+async def to_dict() -> dict
 ```
 
 #### Returns
@@ -221,7 +182,7 @@ def to_dict() -> dict
 ### `copy`
 
 ```python
-def copy() -> dict
+async def copy() -> dict
 ```
 
 #### Returns
@@ -240,7 +201,7 @@ def copy() -> dict
 ### `clear_cache`
 
 ```python
-def clear_cache() -> None
+async def clear_cache() -> None
 ```
 
 
@@ -253,7 +214,7 @@ def clear_cache() -> None
 ### `aflush`
 
 ```python
-def aflush(wait: bool = False, *, check_errors: bool = False) -> None
+async def aflush(wait: bool = False, *, check_errors: bool = False) -> None
 ```
 
 ::: tip Example
@@ -268,7 +229,7 @@ def aflush(wait: bool = False, *, check_errors: bool = False) -> None
 ### `flush`
 
 ```python
-def flush(wait: bool = False, *, check_errors: bool = False) -> None
+async def flush(wait: bool = False, *, check_errors: bool = False) -> None
 ```
 
 ::: tip Example
@@ -283,7 +244,7 @@ def flush(wait: bool = False, *, check_errors: bool = False) -> None
 ### `aget_dlq`
 
 ```python
-def aget_dlq() -> list[dict[str, Any]]
+async def aget_dlq() -> list[dict[str, Any]]
 ```
 
 ::: tip Example
@@ -298,7 +259,7 @@ def aget_dlq() -> list[dict[str, Any]]
 ### `get_dlq`
 
 ```python
-def get_dlq() -> list[dict[str, Any]]
+async def get_dlq() -> list[dict[str, Any]]
 ```
 
 ::: tip Example
@@ -313,7 +274,7 @@ def get_dlq() -> list[dict[str, Any]]
 ### `aretry_dlq`
 
 ```python
-def aretry_dlq() -> None
+async def aretry_dlq() -> None
 ```
 
 ::: tip Example
@@ -328,7 +289,7 @@ def aretry_dlq() -> None
 ### `retry_dlq`
 
 ```python
-def retry_dlq() -> None
+async def retry_dlq() -> None
 ```
 
 ::: tip Example
@@ -343,7 +304,7 @@ def retry_dlq() -> None
 ### `aclear_dlq`
 
 ```python
-def aclear_dlq() -> None
+async def aclear_dlq() -> None
 ```
 
 ::: tip Example
@@ -358,7 +319,7 @@ def aclear_dlq() -> None
 ### `clear_dlq`
 
 ```python
-def clear_dlq() -> None
+async def clear_dlq() -> None
 ```
 
 ::: tip Example
@@ -373,7 +334,7 @@ def clear_dlq() -> None
 ### `aget_v2_metrics`
 
 ```python
-def aget_v2_metrics() -> dict[str, Any]
+async def aget_v2_metrics() -> dict[str, Any]
 ```
 
 ::: tip Example
@@ -389,7 +350,7 @@ def aget_v2_metrics() -> dict[str, Any]
 ### `get_v2_metrics`
 
 ```python
-def get_v2_metrics() -> dict[str, Any]
+async def get_v2_metrics() -> dict[str, Any]
 ```
 
 ::: tip Example
@@ -405,7 +366,7 @@ def get_v2_metrics() -> dict[str, Any]
 ### `load_all`
 
 ```python
-def load_all() -> None
+async def load_all() -> None
 ```
 
 ::: tip Example
@@ -420,19 +381,19 @@ def load_all() -> None
 ### `refresh`
 
 ```python
-def refresh(key: str | None = None) -> None
+async def refresh(key: str | None = None) -> None
 ```
 
 #### Parameter
 
 | Parameter | Type | Description |
 |---|---|---|
-| `key` | `str | None` |  |
+| `key` | `str \| None` |  |
 
 ::: tip Example
 ```python
     await db.refresh("user")
-    await db.refresh()  # 全キャッシュ更新
+    await db.refresh()
 ```
 :::
 
@@ -442,7 +403,7 @@ def refresh(key: str | None = None) -> None
 ### `is_cached`
 
 ```python
-def is_cached(key: str) -> bool
+async def is_cached(key: str) -> bool
 ```
 
 #### Parameter
@@ -467,7 +428,7 @@ def is_cached(key: str) -> bool
 ### `batch_update`
 
 ```python
-def batch_update(mapping: dict[str, Any]) -> None
+async def batch_update(mapping: dict[str, Any]) -> None
 ```
 
 #### Parameter
@@ -492,7 +453,7 @@ def batch_update(mapping: dict[str, Any]) -> None
 ### `batch_update_partial`
 
 ```python
-def batch_update_partial(mapping: dict[str, Any]) -> dict[str, str]
+async def batch_update_partial(mapping: dict[str, Any]) -> dict[str, str]
 ```
 
 #### Parameter
@@ -508,7 +469,7 @@ def batch_update_partial(mapping: dict[str, Any]) -> dict[str, str]
 ### `aincrement`
 
 ```python
-def aincrement(key: str, amount: int | float = 1, *, field: str | None = None, default: int | float | None = None) -> Any
+async def aincrement(key: str, amount: int | float = 1, *, field: str | None = None, default: int | float | None = None) -> Any
 ```
 
 Atomically increment a numeric value or top-level numeric dict field.
@@ -519,7 +480,7 @@ Atomically increment a numeric value or top-level numeric dict field.
 ### `increment`
 
 ```python
-def increment(key: str, amount: int | float = 1, *, field: str | None = None, default: int | float | None = None) -> Any
+async def increment(key: str, amount: int | float = 1, *, field: str | None = None, default: int | float | None = None) -> Any
 ```
 
 Atomically increment a numeric value or top-level numeric dict field.
@@ -530,7 +491,7 @@ Atomically increment a numeric value or top-level numeric dict field.
 ### `apatch`
 
 ```python
-def apatch(key: str, changes: dict[str, Any], *, create: bool = False) -> Any
+async def apatch(key: str, changes: dict[str, Any], *, create: bool = False) -> Any
 ```
 
 Atomically apply a shallow dictionary merge and return the stored value.
@@ -541,7 +502,7 @@ Atomically apply a shallow dictionary merge and return the stored value.
 ### `patch`
 
 ```python
-def patch(key: str, changes: dict[str, Any], *, create: bool = False) -> Any
+async def patch(key: str, changes: dict[str, Any], *, create: bool = False) -> Any
 ```
 
 Atomically apply a shallow dictionary merge and return the stored value.
@@ -552,7 +513,7 @@ Atomically apply a shallow dictionary merge and return the stored value.
 ### `batch_delete`
 
 ```python
-def batch_delete(keys: list[str]) -> None
+async def batch_delete(keys: list[str]) -> None
 ```
 
 #### Parameter
@@ -573,7 +534,7 @@ def batch_delete(keys: list[str]) -> None
 ### `get_fresh`
 
 ```python
-def get_fresh(key: str, default: Any = None) -> Any
+async def get_fresh(key: str, default: Any = None) -> Any
 ```
 
 #### Parameter
@@ -610,7 +571,7 @@ Reads cached entries first and fetches missing keys in batches. A single call ca
 async def abatch_get_snapshot(keys: list[str], *, require_all: bool = False, chunk_size: int = 900) -> dict[str, Any]
 ```
 
-**1.8.0.dev0 (unreleased).** Reads all keys from one SQLite snapshot, including across multiple queries. Bypasses the application cache and leaves it unchanged. The dictionary includes existing keys once each. Key order is unspecified. Stored JSON `null` appears as `None`. Set `require_all=True` to raise `KeyError` on the first missing key in input order. Use `chunk_size` (integer 1–900) to limit keys per query.
+**1.8.0rc1 (release candidate).** Reads all keys from one SQLite snapshot, including across multiple queries. Bypasses the application cache and leaves it unchanged. The dictionary includes existing keys once each. Key order is unspecified. Stored JSON `null` appears as `None`. Set `require_all=True` to raise `KeyError` on the first missing key in input order. Use `chunk_size` (integer 1–900) to limit keys per query.
 
 ```python
 quote = await db.abatch_get_snapshot(["price", "currency"], require_all=True)
@@ -627,7 +588,7 @@ Requires v1 immediate persistence and an idle connection. See [snapshot reads](/
 async def abatch_contains_snapshot(keys: list[str], *, chunk_size: int = 900) -> dict[str, bool]
 ```
 
-**1.8.0.dev0 (unreleased).** Checks key existence in one SQLite snapshot without decoding values or touching the cache. The result includes each distinct key once. Key order is unspecified. A stored `None` returns `True` and an absent key returns `False`. Use `chunk_size` (integer 1–900) to limit keys per query.
+**1.8.0rc1 (release candidate).** Checks key existence in one SQLite snapshot without decoding values or touching the cache. The result includes each distinct key once. Key order is unspecified. A stored `None` returns `True` and an absent key returns `False`. Use `chunk_size` (integer 1–900) to limit keys per query.
 
 ```python
 flags = await db.abatch_contains_snapshot(["tax", "discount"])
@@ -643,7 +604,7 @@ Requires v1 immediate persistence and an idle connection. See [snapshot reads](/
 ### `begin_transaction`
 
 ```python
-def begin_transaction() -> None
+async def begin_transaction() -> None
 ```
 
 ::: tip Example
@@ -664,7 +625,7 @@ def begin_transaction() -> None
 ### `commit`
 
 ```python
-def commit() -> None
+async def commit() -> None
 ```
 
 ::: tip Example
@@ -679,7 +640,7 @@ def commit() -> None
 ### `rollback`
 
 ```python
-def rollback() -> None
+async def rollback() -> None
 ```
 
 ::: tip Example
@@ -694,7 +655,7 @@ def rollback() -> None
 ### `in_transaction`
 
 ```python
-def in_transaction() -> bool
+async def in_transaction() -> bool
 ```
 
 #### Returns
@@ -722,7 +683,6 @@ def transaction()
     async with db.transaction():
         await db.sql_insert("users", {"name": "Alice"})
         await db.sql_insert("users", {"name": "Bob"})
-        # 自動的にコミット、例外時はロールバック
 ```
 :::
 
@@ -734,16 +694,16 @@ def transaction()
 ### `upsert`
 
 ```python
-def upsert(table_name: str | None = None, data: dict[str, Any] | Any | None = None, *, conflict_columns: list[str] | None = None) -> None
+async def upsert(table_name: str | None = None, data: dict[str, Any] | Any | None = None, *, conflict_columns: list[str] | None = None) -> None
 ```
 
 #### Parameter
 
 | Parameter | Type | Description |
 |---|---|---|
-| `table_name` | `str | None` |  |
-| `data` | `dict[str, Any] | Any | None` |  |
-| `conflict_columns` | `list[str] | None` |  |
+| `table_name` | `str \| None` |  |
+| `data` | `dict[str, Any] \| Any \| None` |  |
+| `conflict_columns` | `list[str] \| None` |  |
 
 ::: tip Example
 ```python
@@ -758,7 +718,7 @@ def upsert(table_name: str | None = None, data: dict[str, Any] | Any | None = No
 ### `sql_insert`
 
 ```python
-def sql_insert(table_name: str, data: dict) -> int
+async def sql_insert(table_name: str, data: dict) -> int
 ```
 
 #### Parameter
@@ -788,7 +748,7 @@ def sql_insert(table_name: str, data: dict) -> int
 ### `sql_update`
 
 ```python
-def sql_update(table_name: str, data: dict, where: str, parameters: tuple | None = None) -> int
+async def sql_update(table_name: str, data: dict, where: str, parameters: tuple | None = None) -> int
 ```
 
 #### Parameter
@@ -798,7 +758,7 @@ def sql_update(table_name: str, data: dict, where: str, parameters: tuple | None
 | `table_name` | `str` |  |
 | `data` | `dict` |  |
 | `where` | `str` |  |
-| `parameters` | `tuple | None` |  |
+| `parameters` | `tuple \| None` |  |
 
 #### Returns
 
@@ -820,7 +780,7 @@ def sql_update(table_name: str, data: dict, where: str, parameters: tuple | None
 ### `sql_delete`
 
 ```python
-def sql_delete(table_name: str, where: str, parameters: tuple | None = None) -> int
+async def sql_delete(table_name: str, where: str, parameters: tuple | None = None) -> int
 ```
 
 #### Parameter
@@ -829,7 +789,7 @@ def sql_delete(table_name: str, where: str, parameters: tuple | None = None) -> 
 |---|---|---|
 | `table_name` | `str` |  |
 | `where` | `str` |  |
-| `parameters` | `tuple | None` |  |
+| `parameters` | `tuple \| None` |  |
 
 #### Returns
 
@@ -849,22 +809,22 @@ def sql_delete(table_name: str, where: str, parameters: tuple | None = None) -> 
 ### `query`
 
 ```python
-def query(table_name: str | None = None, columns: list[str] | None = None, where: str | None = None, parameters: tuple | None = None, order_by: str | None = None, limit: int | None = None, strict_sql_validation: bool | None = None, allowed_sql_functions: list[str] | None = None, forbidden_sql_functions: list[str] | None = None, override_allowed: bool = False) -> list[dict]
+async def query(table_name: str | None = None, columns: list[str] | None = None, where: str | None = None, parameters: tuple | None = None, order_by: str | None = None, limit: int | None = None, strict_sql_validation: bool | None = None, allowed_sql_functions: list[str] | None = None, forbidden_sql_functions: list[str] | None = None, override_allowed: bool = False) -> list[dict]
 ```
 
 #### Parameter
 
 | Parameter | Type | Description |
 |---|---|---|
-| `table_name` | `str | None` |  |
-| `columns` | `list[str] | None` |  |
-| `where` | `str | None` |  |
-| `parameters` | `tuple | None` |  |
-| `order_by` | `str | None` |  |
-| `limit` | `int | None` |  |
-| `strict_sql_validation` | `bool | None` |  |
-| `allowed_sql_functions` | `list[str] | None` |  |
-| `forbidden_sql_functions` | `list[str] | None` |  |
+| `table_name` | `str \| None` |  |
+| `columns` | `list[str] \| None` |  |
+| `where` | `str \| None` |  |
+| `parameters` | `tuple \| None` |  |
+| `order_by` | `str \| None` |  |
+| `limit` | `int \| None` |  |
+| `strict_sql_validation` | `bool \| None` |  |
+| `allowed_sql_functions` | `list[str] \| None` |  |
+| `forbidden_sql_functions` | `list[str] \| None` |  |
 | `override_allowed` | `bool` |  |
 
 #### Returns
@@ -890,24 +850,24 @@ def query(table_name: str | None = None, columns: list[str] | None = None, where
 ### `query_with_pagination`
 
 ```python
-def query_with_pagination(table_name: str | None = None, columns: list[str] | None = None, where: str | None = None, parameters: tuple | None = None, order_by: str | None = None, limit: int | None = None, offset: int | None = None, group_by: str | None = None, strict_sql_validation: bool | None = None, allowed_sql_functions: list[str] | None = None, forbidden_sql_functions: list[str] | None = None, override_allowed: bool = False) -> list[dict]
+async def query_with_pagination(table_name: str | None = None, columns: list[str] | None = None, where: str | None = None, parameters: tuple | None = None, order_by: str | None = None, limit: int | None = None, offset: int | None = None, group_by: str | None = None, strict_sql_validation: bool | None = None, allowed_sql_functions: list[str] | None = None, forbidden_sql_functions: list[str] | None = None, override_allowed: bool = False) -> list[dict]
 ```
 
 #### Parameter
 
 | Parameter | Type | Description |
 |---|---|---|
-| `table_name` | `str | None` |  |
-| `columns` | `list[str] | None` |  |
-| `where` | `str | None` |  |
-| `parameters` | `tuple | None` |  |
-| `order_by` | `str | None` |  |
-| `limit` | `int | None` |  |
-| `offset` | `int | None` |  |
-| `group_by` | `str | None` |  |
-| `strict_sql_validation` | `bool | None` |  |
-| `allowed_sql_functions` | `list[str] | None` |  |
-| `forbidden_sql_functions` | `list[str] | None` |  |
+| `table_name` | `str \| None` |  |
+| `columns` | `list[str] \| None` |  |
+| `where` | `str \| None` |  |
+| `parameters` | `tuple \| None` |  |
+| `order_by` | `str \| None` |  |
+| `limit` | `int \| None` |  |
+| `offset` | `int \| None` |  |
+| `group_by` | `str \| None` |  |
+| `strict_sql_validation` | `bool \| None` |  |
+| `allowed_sql_functions` | `list[str] \| None` |  |
+| `forbidden_sql_functions` | `list[str] \| None` |  |
 | `override_allowed` | `bool` |  |
 
 #### Returns
@@ -934,19 +894,19 @@ def query_with_pagination(table_name: str | None = None, columns: list[str] | No
 ### `count`
 
 ```python
-def count(table_name: str | None = None, where: str | None = None, parameters: tuple | None = None, strict_sql_validation: bool | None = None, allowed_sql_functions: list[str] | None = None, forbidden_sql_functions: list[str] | None = None, override_allowed: bool = False) -> int
+async def count(table_name: str | None = None, where: str | None = None, parameters: tuple | None = None, strict_sql_validation: bool | None = None, allowed_sql_functions: list[str] | None = None, forbidden_sql_functions: list[str] | None = None, override_allowed: bool = False) -> int
 ```
 
 #### Parameter
 
 | Parameter | Type | Description |
 |---|---|---|
-| `table_name` | `str | None` |  |
-| `where` | `str | None` |  |
-| `parameters` | `tuple | None` |  |
-| `strict_sql_validation` | `bool | None` |  |
-| `allowed_sql_functions` | `list[str] | None` |  |
-| `forbidden_sql_functions` | `list[str] | None` |  |
+| `table_name` | `str \| None` |  |
+| `where` | `str \| None` |  |
+| `parameters` | `tuple \| None` |  |
+| `strict_sql_validation` | `bool \| None` |  |
+| `allowed_sql_functions` | `list[str] \| None` |  |
+| `forbidden_sql_functions` | `list[str] \| None` |  |
 | `override_allowed` | `bool` |  |
 
 #### Returns
@@ -967,7 +927,7 @@ def count(table_name: str | None = None, where: str | None = None, parameters: t
 ### `execute`
 
 ```python
-def execute(sql: str, parameters: tuple | None = None) -> Any
+async def execute(sql: str, parameters: tuple | None = None) -> Any
 ```
 
 #### Parameter
@@ -975,7 +935,7 @@ def execute(sql: str, parameters: tuple | None = None) -> Any
 | Parameter | Type | Description |
 |---|---|---|
 | `sql` | `str` |  |
-| `parameters` | `tuple | None` |  |
+| `parameters` | `tuple \| None` |  |
 
 #### Returns
 
@@ -991,7 +951,7 @@ def execute(sql: str, parameters: tuple | None = None) -> Any
 ### `execute_many`
 
 ```python
-def execute_many(sql: str, parameters_list: list[tuple]) -> None
+async def execute_many(sql: str, parameters_list: list[tuple]) -> None
 ```
 
 #### Parameter
@@ -1016,7 +976,7 @@ def execute_many(sql: str, parameters_list: list[tuple]) -> None
 ### `fetch_one`
 
 ```python
-def fetch_one(sql: str, parameters: tuple | None = None) -> tuple | None
+async def fetch_one(sql: str, parameters: tuple | None = None) -> tuple | None
 ```
 
 #### Parameter
@@ -1024,7 +984,7 @@ def fetch_one(sql: str, parameters: tuple | None = None) -> tuple | None
 | Parameter | Type | Description |
 |---|---|---|
 | `sql` | `str` |  |
-| `parameters` | `tuple | None` |  |
+| `parameters` | `tuple \| None` |  |
 
 #### Returns
 
@@ -1042,7 +1002,7 @@ def fetch_one(sql: str, parameters: tuple | None = None) -> tuple | None
 ### `fetch_all`
 
 ```python
-def fetch_all(sql: str, parameters: tuple | None = None) -> list[tuple]
+async def fetch_all(sql: str, parameters: tuple | None = None) -> list[tuple]
 ```
 
 #### Parameter
@@ -1050,7 +1010,7 @@ def fetch_all(sql: str, parameters: tuple | None = None) -> list[tuple]
 | Parameter | Type | Description |
 |---|---|---|
 | `sql` | `str` |  |
-| `parameters` | `tuple | None` |  |
+| `parameters` | `tuple \| None` |  |
 
 #### Returns
 
@@ -1070,7 +1030,7 @@ def fetch_all(sql: str, parameters: tuple | None = None) -> list[tuple]
 ### `create_table`
 
 ```python
-def create_table(table_name: str, columns: dict, if_not_exists: bool = True, primary_key: str | None = None) -> None
+async def create_table(table_name: str, columns: dict, if_not_exists: bool = True, primary_key: str | None = None) -> None
 ```
 
 #### Parameter
@@ -1080,7 +1040,7 @@ def create_table(table_name: str, columns: dict, if_not_exists: bool = True, pri
 | `table_name` | `str` |  |
 | `columns` | `dict` |  |
 | `if_not_exists` | `bool` |  |
-| `primary_key` | `str | None` |  |
+| `primary_key` | `str \| None` |  |
 
 ::: tip Example
 ```python
@@ -1098,7 +1058,7 @@ def create_table(table_name: str, columns: dict, if_not_exists: bool = True, pri
 ### `create_index`
 
 ```python
-def create_index(index_name: str, table_name: str, columns: list[str], unique: bool = False, if_not_exists: bool = True) -> None
+async def create_index(index_name: str, table_name: str, columns: list[str], unique: bool = False, if_not_exists: bool = True) -> None
 ```
 
 #### Parameter
@@ -1123,7 +1083,7 @@ def create_index(index_name: str, table_name: str, columns: list[str], unique: b
 ### `table_exists`
 
 ```python
-def table_exists(table_name: str) -> bool
+async def table_exists(table_name: str) -> bool
 ```
 
 #### Parameter
@@ -1148,7 +1108,7 @@ def table_exists(table_name: str) -> bool
 ### `list_tables`
 
 ```python
-def list_tables() -> list[str]
+async def list_tables() -> list[str]
 ```
 
 #### Returns
@@ -1167,7 +1127,7 @@ def list_tables() -> list[str]
 ### `drop_table`
 
 ```python
-def drop_table(table_name: str, if_exists: bool = True) -> None
+async def drop_table(table_name: str, if_exists: bool = True) -> None
 ```
 
 #### Parameter
@@ -1189,7 +1149,7 @@ def drop_table(table_name: str, if_exists: bool = True) -> None
 ### `drop_index`
 
 ```python
-def drop_index(index_name: str, if_exists: bool = True) -> None
+async def drop_index(index_name: str, if_exists: bool = True) -> None
 ```
 
 #### Parameter
@@ -1213,7 +1173,7 @@ def drop_index(index_name: str, if_exists: bool = True) -> None
 ### `vacuum`
 
 ```python
-def vacuum() -> None
+async def vacuum() -> None
 ```
 
 ::: tip Example
@@ -1230,7 +1190,7 @@ def vacuum() -> None
 ### `set_model`
 
 ```python
-def set_model(key: str, model: Any) -> None
+async def set_model(key: str, model: Any) -> None
 ```
 
 #### Parameter
@@ -1256,7 +1216,7 @@ def set_model(key: str, model: Any) -> None
 ### `get_model`
 
 ```python
-def get_model(key: str, model_class: type = None) -> Any
+async def get_model(key: str, model_class: type = None) -> Any
 ```
 
 #### Parameter
@@ -1282,7 +1242,7 @@ def get_model(key: str, model_class: type = None) -> Any
 ### `add_hook`
 
 ```python
-def add_hook(hook: NanaHook) -> None
+async def add_hook(hook: NanaHook) -> None
 ```
 
 [v1.5.0 Feature] Add a hook/constraint to intercept read, write, and delete operations.
@@ -1300,7 +1260,7 @@ def add_hook(hook: NanaHook) -> None
 ### `aget_status`
 
 ```python
-def aget_status() -> dict[str, Any]
+async def aget_status() -> dict[str, Any]
 ```
 
 Return payload-free persistence diagnostics.
@@ -1311,7 +1271,7 @@ Return payload-free persistence diagnostics.
 ### `aget_dlq_summary`
 
 ```python
-def aget_dlq_summary() -> list[dict[str, Any]]
+async def aget_dlq_summary() -> list[dict[str, Any]]
 ```
 
 Return redacted failure codes and timestamps.
@@ -1322,7 +1282,7 @@ Return redacted failure codes and timestamps.
 ### `aiter_items`
 
 ```python
-def aiter_items(batch_size: int = 1000) -> AsyncIterator[tuple[str, Any]]
+async def aiter_items(batch_size: int = 1000) -> AsyncIterator[tuple[str, Any]]
 ```
 
 Async keyset iteration; see NanaSQLite.iter_items for consistency rules.
@@ -1333,7 +1293,7 @@ Async keyset iteration; see NanaSQLite.iter_items for consistency rules.
 ### `aget`
 
 ```python
-def aget(key: str, default: Any = None) -> Any
+async def aget(key: str, default: Any = None) -> Any
 ```
 
 #### Parameter
@@ -1357,7 +1317,7 @@ def aget(key: str, default: Any = None) -> Any
 ### `aset`
 
 ```python
-def aset(key: str, value: Any) -> None
+async def aset(key: str, value: Any) -> None
 ```
 
 #### Parameter
@@ -1378,7 +1338,7 @@ def aset(key: str, value: Any) -> None
 ### `adelete`
 
 ```python
-def adelete(key: str) -> None
+async def adelete(key: str) -> None
 ```
 
 #### Parameter
@@ -1402,7 +1362,7 @@ def adelete(key: str) -> None
 ### `acontains`
 
 ```python
-def acontains(key: str) -> bool
+async def acontains(key: str) -> bool
 ```
 
 #### Parameter
@@ -1428,7 +1388,7 @@ def acontains(key: str) -> bool
 ### `contains`
 
 ```python
-def contains(key: str) -> bool
+async def contains(key: str) -> bool
 ```
 
 #### Parameter
@@ -1454,7 +1414,7 @@ def contains(key: str) -> bool
 ### `alen`
 
 ```python
-def alen() -> int
+async def alen() -> int
 ```
 
 #### Returns
@@ -1473,7 +1433,7 @@ def alen() -> int
 ### `akeys`
 
 ```python
-def akeys() -> list[str]
+async def akeys() -> list[str]
 ```
 
 #### Returns
@@ -1492,7 +1452,7 @@ def akeys() -> list[str]
 ### `avalues`
 
 ```python
-def avalues() -> list[Any]
+async def avalues() -> list[Any]
 ```
 
 #### Returns
@@ -1511,7 +1471,7 @@ def avalues() -> list[Any]
 ### `aitems`
 
 ```python
-def aitems() -> list[tuple[str, Any]]
+async def aitems() -> list[tuple[str, Any]]
 ```
 
 #### Returns
@@ -1530,7 +1490,7 @@ def aitems() -> list[tuple[str, Any]]
 ### `apop`
 
 ```python
-def apop(key: str, *args) -> Any
+async def apop(key: str, *args) -> Any
 ```
 
 #### Parameter
@@ -1554,14 +1514,14 @@ def apop(key: str, *args) -> Any
 ### `aupdate`
 
 ```python
-def aupdate(mapping: dict | None = None, **kwargs) -> None
+async def aupdate(mapping: dict | None = None, **kwargs) -> None
 ```
 
 #### Parameter
 
 | Parameter | Type | Description |
 |---|---|---|
-| `mapping` | `dict | None` |  |
+| `mapping` | `dict \| None` |  |
 
 ::: tip Example
 ```python
@@ -1576,7 +1536,7 @@ def aupdate(mapping: dict | None = None, **kwargs) -> None
 ### `aclear`
 
 ```python
-def aclear() -> None
+async def aclear() -> None
 ```
 
 ::: tip Example
@@ -1591,7 +1551,7 @@ def aclear() -> None
 ### `asetdefault`
 
 ```python
-def asetdefault(key: str, default: Any = None) -> Any
+async def asetdefault(key: str, default: Any = None) -> Any
 ```
 
 #### Parameter
@@ -1614,7 +1574,7 @@ def asetdefault(key: str, default: Any = None) -> Any
 ### `aload_all`
 
 ```python
-def aload_all() -> None
+async def aload_all() -> None
 ```
 
 ::: tip Example
@@ -1629,19 +1589,19 @@ def aload_all() -> None
 ### `arefresh`
 
 ```python
-def arefresh(key: str | None = None) -> None
+async def arefresh(key: str | None = None) -> None
 ```
 
 #### Parameter
 
 | Parameter | Type | Description |
 |---|---|---|
-| `key` | `str | None` |  |
+| `key` | `str \| None` |  |
 
 ::: tip Example
 ```python
     await db.refresh("user")
-    await db.refresh()  # 全キャッシュ更新
+    await db.refresh()
 ```
 :::
 
@@ -1651,7 +1611,7 @@ def arefresh(key: str | None = None) -> None
 ### `ais_cached`
 
 ```python
-def ais_cached(key: str) -> bool
+async def ais_cached(key: str) -> bool
 ```
 
 #### Parameter
@@ -1676,7 +1636,7 @@ def ais_cached(key: str) -> bool
 ### `abatch_update`
 
 ```python
-def abatch_update(mapping: dict[str, Any]) -> None
+async def abatch_update(mapping: dict[str, Any]) -> None
 ```
 
 #### Parameter
@@ -1701,7 +1661,7 @@ def abatch_update(mapping: dict[str, Any]) -> None
 ### `abatch_update_partial`
 
 ```python
-def abatch_update_partial(mapping: dict[str, Any]) -> dict[str, str]
+async def abatch_update_partial(mapping: dict[str, Any]) -> dict[str, str]
 ```
 
 #### Parameter
@@ -1717,7 +1677,7 @@ def abatch_update_partial(mapping: dict[str, Any]) -> dict[str, str]
 ### `abatch_delete`
 
 ```python
-def abatch_delete(keys: list[str]) -> None
+async def abatch_delete(keys: list[str]) -> None
 ```
 
 #### Parameter
@@ -1738,7 +1698,7 @@ def abatch_delete(keys: list[str]) -> None
 ### `ato_dict`
 
 ```python
-def ato_dict() -> dict
+async def ato_dict() -> dict
 ```
 
 #### Returns
@@ -1757,7 +1717,7 @@ def ato_dict() -> dict
 ### `acopy`
 
 ```python
-def acopy() -> dict
+async def acopy() -> dict
 ```
 
 #### Returns
@@ -1776,7 +1736,7 @@ def acopy() -> dict
 ### `aget_fresh`
 
 ```python
-def aget_fresh(key: str, default: Any = None) -> Any
+async def aget_fresh(key: str, default: Any = None) -> Any
 ```
 
 #### Parameter
@@ -1799,7 +1759,7 @@ def aget_fresh(key: str, default: Any = None) -> Any
 ### `aset_model`
 
 ```python
-def aset_model(key: str, model: Any) -> None
+async def aset_model(key: str, model: Any) -> None
 ```
 
 #### Parameter
@@ -1825,7 +1785,7 @@ def aset_model(key: str, model: Any) -> None
 ### `aget_model`
 
 ```python
-def aget_model(key: str, model_class: type = None) -> Any
+async def aget_model(key: str, model_class: type = None) -> Any
 ```
 
 #### Parameter
@@ -1849,7 +1809,7 @@ def aget_model(key: str, model_class: type = None) -> Any
 ### `aexecute`
 
 ```python
-def aexecute(sql: str, parameters: tuple | None = None) -> Any
+async def aexecute(sql: str, parameters: tuple | None = None) -> Any
 ```
 
 #### Parameter
@@ -1857,7 +1817,7 @@ def aexecute(sql: str, parameters: tuple | None = None) -> Any
 | Parameter | Type | Description |
 |---|---|---|
 | `sql` | `str` |  |
-| `parameters` | `tuple | None` |  |
+| `parameters` | `tuple \| None` |  |
 
 #### Returns
 
@@ -1873,7 +1833,7 @@ def aexecute(sql: str, parameters: tuple | None = None) -> Any
 ### `aexecute_many`
 
 ```python
-def aexecute_many(sql: str, parameters_list: list[tuple]) -> None
+async def aexecute_many(sql: str, parameters_list: list[tuple]) -> None
 ```
 
 #### Parameter
@@ -1898,7 +1858,7 @@ def aexecute_many(sql: str, parameters_list: list[tuple]) -> None
 ### `afetch_one`
 
 ```python
-def afetch_one(sql: str, parameters: tuple | None = None) -> tuple | None
+async def afetch_one(sql: str, parameters: tuple | None = None) -> tuple | None
 ```
 
 #### Parameter
@@ -1906,7 +1866,7 @@ def afetch_one(sql: str, parameters: tuple | None = None) -> tuple | None
 | Parameter | Type | Description |
 |---|---|---|
 | `sql` | `str` |  |
-| `parameters` | `tuple | None` |  |
+| `parameters` | `tuple \| None` |  |
 
 #### Returns
 
@@ -1924,7 +1884,7 @@ def afetch_one(sql: str, parameters: tuple | None = None) -> tuple | None
 ### `afetch_all`
 
 ```python
-def afetch_all(sql: str, parameters: tuple | None = None) -> list[tuple]
+async def afetch_all(sql: str, parameters: tuple | None = None) -> list[tuple]
 ```
 
 #### Parameter
@@ -1932,7 +1892,7 @@ def afetch_all(sql: str, parameters: tuple | None = None) -> list[tuple]
 | Parameter | Type | Description |
 |---|---|---|
 | `sql` | `str` |  |
-| `parameters` | `tuple | None` |  |
+| `parameters` | `tuple \| None` |  |
 
 #### Returns
 
@@ -1950,7 +1910,7 @@ def afetch_all(sql: str, parameters: tuple | None = None) -> list[tuple]
 ### `acreate_table`
 
 ```python
-def acreate_table(table_name: str, columns: dict, if_not_exists: bool = True, primary_key: str | None = None) -> None
+async def acreate_table(table_name: str, columns: dict, if_not_exists: bool = True, primary_key: str | None = None) -> None
 ```
 
 #### Parameter
@@ -1960,7 +1920,7 @@ def acreate_table(table_name: str, columns: dict, if_not_exists: bool = True, pr
 | `table_name` | `str` |  |
 | `columns` | `dict` |  |
 | `if_not_exists` | `bool` |  |
-| `primary_key` | `str | None` |  |
+| `primary_key` | `str \| None` |  |
 
 ::: tip Example
 ```python
@@ -1978,7 +1938,7 @@ def acreate_table(table_name: str, columns: dict, if_not_exists: bool = True, pr
 ### `acreate_index`
 
 ```python
-def acreate_index(index_name: str, table_name: str, columns: list[str], unique: bool = False, if_not_exists: bool = True) -> None
+async def acreate_index(index_name: str, table_name: str, columns: list[str], unique: bool = False, if_not_exists: bool = True) -> None
 ```
 
 #### Parameter
@@ -2003,7 +1963,7 @@ def acreate_index(index_name: str, table_name: str, columns: list[str], unique: 
 ### `create_json_index`
 
 ```python
-def create_json_index(path: str, *, order_by_key: bool = True, include_type: bool = False) -> str
+async def create_json_index(path: str, *, order_by_key: bool = True, include_type: bool = False) -> str
 ```
 
 Create an opt-in JSON expression index in the executor.
@@ -2014,7 +1974,7 @@ Create an opt-in JSON expression index in the executor.
 ### `find_by`
 
 ```python
-def find_by(path: str, value: str | int | float | None, *, limit: int = 100) -> list[str]
+async def find_by(path: str, value: str | int | float | None, *, limit: int = 100) -> list[str]
 ```
 
 Find keys by scalar JSON value in committed rows.
@@ -2025,22 +1985,22 @@ Find keys by scalar JSON value in committed rows.
 ### `aquery`
 
 ```python
-def aquery(table_name: str | None = None, columns: list[str] | None = None, where: str | None = None, parameters: tuple | None = None, order_by: str | None = None, limit: int | None = None, strict_sql_validation: bool | None = None, allowed_sql_functions: list[str] | None = None, forbidden_sql_functions: list[str] | None = None, override_allowed: bool = False) -> list[dict]
+async def aquery(table_name: str | None = None, columns: list[str] | None = None, where: str | None = None, parameters: tuple | None = None, order_by: str | None = None, limit: int | None = None, strict_sql_validation: bool | None = None, allowed_sql_functions: list[str] | None = None, forbidden_sql_functions: list[str] | None = None, override_allowed: bool = False) -> list[dict]
 ```
 
 #### Parameter
 
 | Parameter | Type | Description |
 |---|---|---|
-| `table_name` | `str | None` |  |
-| `columns` | `list[str] | None` |  |
-| `where` | `str | None` |  |
-| `parameters` | `tuple | None` |  |
-| `order_by` | `str | None` |  |
-| `limit` | `int | None` |  |
-| `strict_sql_validation` | `bool | None` |  |
-| `allowed_sql_functions` | `list[str] | None` |  |
-| `forbidden_sql_functions` | `list[str] | None` |  |
+| `table_name` | `str \| None` |  |
+| `columns` | `list[str] \| None` |  |
+| `where` | `str \| None` |  |
+| `parameters` | `tuple \| None` |  |
+| `order_by` | `str \| None` |  |
+| `limit` | `int \| None` |  |
+| `strict_sql_validation` | `bool \| None` |  |
+| `allowed_sql_functions` | `list[str] \| None` |  |
+| `forbidden_sql_functions` | `list[str] \| None` |  |
 | `override_allowed` | `bool` |  |
 
 #### Returns
@@ -2066,24 +2026,24 @@ def aquery(table_name: str | None = None, columns: list[str] | None = None, wher
 ### `aquery_with_pagination`
 
 ```python
-def aquery_with_pagination(table_name: str | None = None, columns: list[str] | None = None, where: str | None = None, parameters: tuple | None = None, order_by: str | None = None, limit: int | None = None, offset: int | None = None, group_by: str | None = None, strict_sql_validation: bool | None = None, allowed_sql_functions: list[str] | None = None, forbidden_sql_functions: list[str] | None = None, override_allowed: bool = False) -> list[dict]
+async def aquery_with_pagination(table_name: str | None = None, columns: list[str] | None = None, where: str | None = None, parameters: tuple | None = None, order_by: str | None = None, limit: int | None = None, offset: int | None = None, group_by: str | None = None, strict_sql_validation: bool | None = None, allowed_sql_functions: list[str] | None = None, forbidden_sql_functions: list[str] | None = None, override_allowed: bool = False) -> list[dict]
 ```
 
 #### Parameter
 
 | Parameter | Type | Description |
 |---|---|---|
-| `table_name` | `str | None` |  |
-| `columns` | `list[str] | None` |  |
-| `where` | `str | None` |  |
-| `parameters` | `tuple | None` |  |
-| `order_by` | `str | None` |  |
-| `limit` | `int | None` |  |
-| `offset` | `int | None` |  |
-| `group_by` | `str | None` |  |
-| `strict_sql_validation` | `bool | None` |  |
-| `allowed_sql_functions` | `list[str] | None` |  |
-| `forbidden_sql_functions` | `list[str] | None` |  |
+| `table_name` | `str \| None` |  |
+| `columns` | `list[str] \| None` |  |
+| `where` | `str \| None` |  |
+| `parameters` | `tuple \| None` |  |
+| `order_by` | `str \| None` |  |
+| `limit` | `int \| None` |  |
+| `offset` | `int \| None` |  |
+| `group_by` | `str \| None` |  |
+| `strict_sql_validation` | `bool \| None` |  |
+| `allowed_sql_functions` | `list[str] \| None` |  |
+| `forbidden_sql_functions` | `list[str] \| None` |  |
 | `override_allowed` | `bool` |  |
 
 #### Returns
@@ -2110,7 +2070,7 @@ def aquery_with_pagination(table_name: str | None = None, columns: list[str] | N
 ### `atable_exists`
 
 ```python
-def atable_exists(table_name: str) -> bool
+async def atable_exists(table_name: str) -> bool
 ```
 
 #### Parameter
@@ -2135,7 +2095,7 @@ def atable_exists(table_name: str) -> bool
 ### `alist_tables`
 
 ```python
-def alist_tables() -> list[str]
+async def alist_tables() -> list[str]
 ```
 
 #### Returns
@@ -2154,7 +2114,7 @@ def alist_tables() -> list[str]
 ### `adrop_table`
 
 ```python
-def adrop_table(table_name: str, if_exists: bool = True) -> None
+async def adrop_table(table_name: str, if_exists: bool = True) -> None
 ```
 
 #### Parameter
@@ -2176,7 +2136,7 @@ def adrop_table(table_name: str, if_exists: bool = True) -> None
 ### `asql_insert`
 
 ```python
-def asql_insert(table_name: str, data: dict) -> int
+async def asql_insert(table_name: str, data: dict) -> int
 ```
 
 #### Parameter
@@ -2206,7 +2166,7 @@ def asql_insert(table_name: str, data: dict) -> int
 ### `asql_update`
 
 ```python
-def asql_update(table_name: str, data: dict, where: str, parameters: tuple | None = None) -> int
+async def asql_update(table_name: str, data: dict, where: str, parameters: tuple | None = None) -> int
 ```
 
 #### Parameter
@@ -2216,7 +2176,7 @@ def asql_update(table_name: str, data: dict, where: str, parameters: tuple | Non
 | `table_name` | `str` |  |
 | `data` | `dict` |  |
 | `where` | `str` |  |
-| `parameters` | `tuple | None` |  |
+| `parameters` | `tuple \| None` |  |
 
 #### Returns
 
@@ -2238,7 +2198,7 @@ def asql_update(table_name: str, data: dict, where: str, parameters: tuple | Non
 ### `asql_delete`
 
 ```python
-def asql_delete(table_name: str, where: str, parameters: tuple | None = None) -> int
+async def asql_delete(table_name: str, where: str, parameters: tuple | None = None) -> int
 ```
 
 #### Parameter
@@ -2247,7 +2207,7 @@ def asql_delete(table_name: str, where: str, parameters: tuple | None = None) ->
 |---|---|---|
 | `table_name` | `str` |  |
 | `where` | `str` |  |
-| `parameters` | `tuple | None` |  |
+| `parameters` | `tuple \| None` |  |
 
 #### Returns
 
@@ -2265,19 +2225,19 @@ def asql_delete(table_name: str, where: str, parameters: tuple | None = None) ->
 ### `acount`
 
 ```python
-def acount(table_name: str | None = None, where: str | None = None, parameters: tuple | None = None, strict_sql_validation: bool | None = None, allowed_sql_functions: list[str] | None = None, forbidden_sql_functions: list[str] | None = None, override_allowed: bool = False) -> int
+async def acount(table_name: str | None = None, where: str | None = None, parameters: tuple | None = None, strict_sql_validation: bool | None = None, allowed_sql_functions: list[str] | None = None, forbidden_sql_functions: list[str] | None = None, override_allowed: bool = False) -> int
 ```
 
 #### Parameter
 
 | Parameter | Type | Description |
 |---|---|---|
-| `table_name` | `str | None` |  |
-| `where` | `str | None` |  |
-| `parameters` | `tuple | None` |  |
-| `strict_sql_validation` | `bool | None` |  |
-| `allowed_sql_functions` | `list[str] | None` |  |
-| `forbidden_sql_functions` | `list[str] | None` |  |
+| `table_name` | `str \| None` |  |
+| `where` | `str \| None` |  |
+| `parameters` | `tuple \| None` |  |
+| `strict_sql_validation` | `bool \| None` |  |
+| `allowed_sql_functions` | `list[str] \| None` |  |
+| `forbidden_sql_functions` | `list[str] \| None` |  |
 | `override_allowed` | `bool` |  |
 
 #### Returns
@@ -2296,7 +2256,7 @@ def acount(table_name: str | None = None, where: str | None = None, parameters: 
 ### `avacuum`
 
 ```python
-def avacuum() -> None
+async def avacuum() -> None
 ```
 
 ::: tip Example
@@ -2311,7 +2271,7 @@ def avacuum() -> None
 ### `aclear_cache`
 
 ```python
-def aclear_cache() -> None
+async def aclear_cache() -> None
 ```
 
 
@@ -2322,7 +2282,7 @@ def aclear_cache() -> None
 ### `atable`
 
 ```python
-def atable(table_name: str, validator: Any | None | EllipsisType = Ellipsis, coerce: bool | EllipsisType = Ellipsis, hooks: list[NanaHook] | None | EllipsisType = Ellipsis, warn_duplicate_table_instance: bool | EllipsisType = Ellipsis) -> AsyncNanaSQLite
+async def atable(table_name: str, validator: Any | None | EllipsisType = Ellipsis, coerce: bool | EllipsisType = Ellipsis, hooks: list[NanaHook] | None | EllipsisType = Ellipsis, warn_duplicate_table_instance: bool | EllipsisType = Ellipsis) -> AsyncNanaSQLite
 ```
 
 sub1 = await db.table("users")
@@ -2334,10 +2294,10 @@ sub1 = await db.table("users")
 | Parameter | Type | Description |
 |---|---|---|
 | `table_name` | `str` |  |
-| `validator` | `Any | None | EllipsisType` |  |
-| `coerce` | `bool | EllipsisType` | ``True`` の場合、validkit-py の自動変換機能を有効にする。 ``None`` を明示的に渡すとフックなしで使用できる。 |
-| `hooks` | `list[NanaHook] | None | EllipsisType` |  |
-| `warn_duplicate_table_instance` | `bool | EllipsisType` |  |
+| `validator` | `Any \| None \| EllipsisType` |  |
+| `coerce` | `bool \| EllipsisType` |  |
+| `hooks` | `list[NanaHook] \| None \| EllipsisType` |  |
+| `warn_duplicate_table_instance` | `bool \| EllipsisType` |  |
 
 #### Returns
 
@@ -2359,7 +2319,7 @@ sub1 = await db.table("users")
 ### `abackup`
 
 ```python
-def abackup(target_path: str, *, verify: bool = True, flush: bool = True, allow_incomplete: bool = False) -> None
+async def abackup(target_path: str, *, verify: bool = True, flush: bool = True, allow_incomplete: bool = False) -> None
 ```
 
 ---
@@ -2367,7 +2327,7 @@ def abackup(target_path: str, *, verify: bool = True, flush: bool = True, allow_
 ### `arestore`
 
 ```python
-def arestore(source_path: str) -> None
+async def arestore(source_path: str) -> None
 ```
 
 ---
@@ -2375,7 +2335,7 @@ def arestore(source_path: str) -> None
 ### `apragma`
 
 ```python
-def apragma(pragma_name: str, value: Any = None) -> Any
+async def apragma(pragma_name: str, value: Any = None) -> Any
 ```
 
 #### Parameter
@@ -2391,14 +2351,14 @@ def apragma(pragma_name: str, value: Any = None) -> Any
 ### `aget_table_schema`
 
 ```python
-def aget_table_schema(table_name: str | None = None) -> list[dict]
+async def aget_table_schema(table_name: str | None = None) -> list[dict]
 ```
 
 #### Parameter
 
 | Parameter | Type | Description |
 |---|---|---|
-| `table_name` | `str | None` |  |
+| `table_name` | `str \| None` |  |
 
 
 
@@ -2407,14 +2367,14 @@ def aget_table_schema(table_name: str | None = None) -> list[dict]
 ### `alist_indexes`
 
 ```python
-def alist_indexes(table_name: str | None = None) -> list[str]
+async def alist_indexes(table_name: str | None = None) -> list[str]
 ```
 
 #### Parameter
 
 | Parameter | Type | Description |
 |---|---|---|
-| `table_name` | `str | None` |  |
+| `table_name` | `str \| None` |  |
 
 
 
@@ -2423,7 +2383,7 @@ def alist_indexes(table_name: str | None = None) -> list[str]
 ### `aalter_table_add_column`
 
 ```python
-def aalter_table_add_column(table_name: str, column_name: str, column_type: str) -> None
+async def aalter_table_add_column(table_name: str, column_name: str, column_type: str) -> None
 ```
 
 ---
@@ -2431,15 +2391,15 @@ def aalter_table_add_column(table_name: str, column_name: str, column_type: str)
 ### `aupsert`
 
 ```python
-def aupsert(table_name: str | Any = None, data: Any = None, conflict_columns: list[str] | None = None) -> int | None
+async def aupsert(table_name: str | Any = None, data: Any = None, conflict_columns: list[str] | None = None) -> int | None
 ```
 
 #### Parameter
 
 | Parameter | Type | Description |
 |---|---|---|
-| `table_name` | `str | Any` |  |
-| `conflict_columns` | `list[str] | None` |  |
+| `table_name` | `str \| Any` |  |
+| `conflict_columns` | `list[str] \| None` |  |
 
 
 

@@ -4,7 +4,7 @@ layout: home
 hero:
   name: "NanaSQLite"
   text: "高性能キャッシュ搭載 SQLiteベース・ディクトラッパー"
-  tagline: "SQLiteを辞書感覚で。<br>高速、安全、スレッドセーフなPythonライブラリ。"
+  tagline: "辞書のように値を保存し、複数のキーを同じ時点で読み取れます。"
   image:
     src: /logo.svg
     alt: NanaSQLite Logo
@@ -13,20 +13,29 @@ hero:
       text: 今すぐ始める
       link: /guide
     - theme: alt
+      text: 1.8.0rc1 の変更点
+      link: /changelog
+    - theme: alt
       text: GitHub
       link: https://github.com/disnana/NanaSQLite
 
 features:
-  - title: "高速メモリキャッシュ"
-    details: "UNBOUNDED・LRU・TTL の 3 つのキャッシュ戦略に対応。遅延ロード・一括ロード、lru-dict C 拡張による高速化もサポート。"
-  - title: "セキュリティと暗号化"
-    details: "厳格なSQL検証に加え、AES-GCM/ChaCha20/Fernetによる透過的暗号化 (v1.3+) を標準装備。機密データを強力に保護します。"
-  - title: "非同期 (Async) 対応"
-    details: "独自のスレッドプールにより、FastAPI等の非同期開発で最高のパフォーマンスを発揮します。"
-  - title: "直感的なAPI"
-    details: "Pythonの辞書そのもの。ボイラープレートなしで永続化を実現します。"
-  - title: "V2 非ブロッキングエンジン"
-    details: "デュアルレーン書き込みバックアーキテクチャ。ステージングバッファ・優先度キュー・Dead Letter Queue を備えた書き込み負荷の高いワークロードに最適。"
-  - title: "充実したドキュメント"
-    details: "日本語・英語のバイリンガルドキュメント。キャッシュ戦略・暗号化・V2 アーキテクチャ・例外クラス・セキュリティ監査を網羅。"
+  - title: "キャッシュと一括読み取り"
+    details: "普段の参照にはキャッシュを使えます。複数の値やキーの有無を同じ時点で確認するときは、v1 のスナップショット読み取りを選びます。"
+    link: /snapshot_reads
+  - title: "JSON の変換方法"
+    details: "標準の json とオプションの orjson をインスタンスごとに選べます。既定の auto はインストール状況に従います。"
+    link: /json_compatibility
+  - title: "非同期処理"
+    details: "ワーカー数と受付上限を設定し、混雑時に処理を待つ時間を制御できます。"
+    link: /async_guide
+  - title: "値の暗号化"
+    details: "AES-GCM、ChaCha20-Poly1305、Fernet を使って保存する値を暗号化できます。"
+    link: /encryption_guide
+  - title: "キャッシュの選択"
+    details: "件数を制限する LRU、期限を指定する TTL、上限なしのキャッシュを使い分けられます。"
+    link: /cache_strategies
+  - title: "書き込みをまとめる"
+    details: "v2 では保存のタイミングを調整し、保存に失敗した項目を確認できます。"
+    link: /v2_architecture
 ---

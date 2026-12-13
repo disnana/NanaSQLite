@@ -25,6 +25,8 @@ Install NanaSQLite with the validation extra:
 pip install nanasqlite[validation]
 ```
 
+When you pass a non-`None` `validator`, both clients check for `validkit-py` at construction. In 1.8.0rc1, `AsyncNanaSQLite` also raises `ImportError` immediately if the package is unavailable. You can omit the extra when using `validator=None`.
+
 You can check whether the optional dependency is available at runtime:
 
 ```python

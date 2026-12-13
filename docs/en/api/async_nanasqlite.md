@@ -26,31 +26,30 @@ def __init__(
     optimize: bool = True,
     cache_size_mb: int = 64,
     max_workers: int = 5,
-    thread_name_prefix: str = "AsyncNanaSQLite",
     strict_sql_validation: bool = True,
-    allowed_sql_functions: list[str] | None = None,
-    forbidden_sql_functions: list[str] | None = None,
-    max_clause_length: int | None = 1000,
-    read_pool_size: int = 0,
-    lock_timeout: float | None = None,
     validator: Any | None = None,
     coerce: bool = False,
+    v2_mode: bool = False,
+    v2_config: V2Config | None = None,
     *,
     json_backend: Literal["auto", "json", "orjson"] = "auto",
-)
+    **kwargs: Any,
+) -> None
 ```
 
 Initializes the AsyncNanaSQLite interface.
+
+Pass `json_backend` by keyword. Other options listed below that do not appear in the signature, such as `lock_timeout`, are accepted as keywords through `**kwargs`.
 
 **Parameters:**
 
 - `db_path` (str): Path to the SQLite database file.
 - `table` (str, optional): Table name to use for storage. Defaults to `"data"`.
-- `json_backend` (keyword-only, 1.8.0.dev0) — `"auto"` (default) uses `orjson` if importable, otherwise standard `json`. Set `"json"` or `"orjson"` to require a specific backend.
+- `json_backend` (keyword-only, 1.8.0rc1) — `"auto"` (default) uses `orjson` if importable, otherwise standard `json`. Set `"json"` or `"orjson"` to require a specific backend.
 - `max_workers` (int, optional): Maximum number of threads in the thread pool. Defaults to `5`.
   - Increase this for high-concurrency read workloads.
 - `read_pool_size` (int, optional): Size of the dedicated read-only connection pool. Defaults to `0` (disabled).
-  - Enable this (e.g., `read_pool_size=4`) to allow concurrent reads to bypass the write lock.
+  - Snapshot reads use the main connection in a single worker even when a pool is configured.
 - `lock_timeout` (float | None, optional): Maximum number of seconds to wait for the internal lock. If the lock cannot be acquired within this time, `NanaSQLiteLockError` is raised. `None` (default) waits indefinitely. Sub-tables inherit the parent setting.
 - `strict_sql_validation`, `allowed_sql_functions`, etc.: Same security parameters as `NanaSQLite`.
 - `validator` (dict | Schema | None, optional): A validkit-py validation schema. Behaves identically to the `validator` parameter of `NanaSQLite`. Validates values on every write and raises `NanaSQLiteValidationError` on schema violations. Requires `pip install nanasqlite[validation]`. (v1.3.4b2+)
@@ -62,7 +61,7 @@ Initializes the AsyncNanaSQLite interface.
 db.json_backend
 ```
 
-**Read-only, 1.8.0.dev0.** Reports the selected backend, `"json"` or `"orjson"`. Child tables created with `table()` inherit it. `HAS_ORJSON` only reports whether `orjson` is importable. Opening with `json_backend="orjson"` raises `ImportError` when unavailable. Invalid settings raise `NanaSQLiteValidationError`. See [choosing a JSON backend](../../site/en/json_compatibility.md) for the standard-library example, exceptions and advisories.
+**Read-only, 1.8.0rc1.** Reports the selected backend, `"json"` or `"orjson"`. Child tables created with `table()` inherit it. `HAS_ORJSON` only reports whether `orjson` is importable. Opening with `json_backend="orjson"` raises `ImportError` when unavailable. Invalid settings raise `NanaSQLiteValidationError`. See [choosing a JSON backend](../../site/en/json_compatibility.md) for the standard-library example, exceptions and advisories.
 
 ---
 
@@ -236,7 +235,7 @@ Reads cached entries first and fetches missing keys in batches. A single call ca
 async def abatch_get_snapshot(self, keys: list[str], *, require_all: bool = False, chunk_size: int = 900) -> dict[str, Any]
 ```
 
-**1.8.0.dev0 (unreleased).** Reads all keys from one SQLite snapshot, including across multiple queries. Bypasses the application cache and leaves it unchanged. The dictionary includes existing keys once each. Key order is unspecified. Stored JSON `null` appears as `None`. Set `require_all=True` to raise `KeyError` on the first missing key in input order. Use `chunk_size` (integer 1–900) to limit keys per query.
+**1.8.0rc1 (release candidate).** Reads all keys from one SQLite snapshot, including across multiple queries. Bypasses the application cache and leaves it unchanged. The dictionary includes existing keys once each. Key order is unspecified. Stored JSON `null` appears as `None`. Set `require_all=True` to raise `KeyError` on the first missing key in input order. Use `chunk_size` (integer 1–900) to limit keys per query.
 
 ```python
 quote = await db.abatch_get_snapshot(["price", "currency"], require_all=True)
@@ -250,7 +249,7 @@ Requires v1 immediate persistence and an idle connection. See [snapshot reads](.
 async def abatch_contains_snapshot(self, keys: list[str], *, chunk_size: int = 900) -> dict[str, bool]
 ```
 
-**1.8.0.dev0 (unreleased).** Checks key existence in one SQLite snapshot without decoding values or touching the cache. The result includes each distinct key once. Key order is unspecified. A stored `None` returns `True` and an absent key returns `False`. Use `chunk_size` (integer 1–900) to limit keys per query.
+**1.8.0rc1 (release candidate).** Checks key existence in one SQLite snapshot without decoding values or touching the cache. The result includes each distinct key once. Key order is unspecified. A stored `None` returns `True` and an absent key returns `False`. Use `chunk_size` (integer 1–900) to limit keys per query.
 
 ```python
 flags = await db.abatch_contains_snapshot(["tax", "discount"])

@@ -58,12 +58,13 @@ NanaSQLiteは、メモリ使用量と速度のバランスを最適化するた�
 - **使用方法**: `cache_strategy=CacheType.LRU, cache_size=1000` のように指定します。
 - **メリット**: メモリ使用量を一定に保つことができます。
 
-### 1.8.0.dev0 の LRU と JSON の性能
+### 1.8.0rc1 の LRU と JSON の性能
 
 `[speed]` で `orjson`、`lru-dict`、`nanalib` が入ります。`CacheType.LRU` の指定時は `lru-dict` があればそれを使い、なければ `OrderedDict` を使います。キャッシュのヒット時とミス時を分けて測定してください。
 
 ```bash
-pip install "nanasqlite[speed]"
+# 1.8.0rc1 のソースツリーのルートから実行
+python -m pip install ".[speed]"
 ```
 
 既定の `json_backend="auto"` では、`orjson` があればそれを使い、なければ標準の `json` を使います。比較する場合は両者を明示的に切り替え、`db.json_backend` を記録し、実データで読み書きの時間と保存サイズを再測定してください。型変換の例とセキュリティ勧告は [JSON バックエンドの選択](./json_compatibility.md)にあります。

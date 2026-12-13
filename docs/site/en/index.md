@@ -4,7 +4,7 @@ layout: home
 hero:
   name: "NanaSQLite"
   text: "High-Performance SQLite Dict Wrapper with Caching"
-  tagline: "Use SQLite like a Dictionary.<br>Fast, Safe, Thread-Safe Python Library."
+  tagline: "Store values by key and read related keys from one SQLite snapshot."
   image:
     src: /logo.svg
     alt: NanaSQLite Logo
@@ -13,20 +13,29 @@ hero:
       text: Get Started
       link: /en/guide
     - theme: alt
+      text: 1.8.0rc1 changes
+      link: /en/changelog
+    - theme: alt
       text: GitHub
       link: https://github.com/disnana/NanaSQLite
 
 features:
-  - title: "Fast Memory Caching"
-    details: "Choose from UNBOUNDED, LRU, and TTL cache strategies. Supports lazy loading, bulk loading, and optional lru-dict C-extension acceleration."
-  - title: "Security & Encryption"
-    details: "Combines strict SQL validation with transparent AES-GCM/ChaCha20/Fernet encryption (v1.3+) to fully protect your data."
-  - title: "Async Support"
-    details: "Delivers maximum performance in asynchronous environments like FastAPI with a custom thread pool."
-  - title: "Intuitive API"
-    details: "Just like a Python dictionary. Persistence without boilerplate code."
-  - title: "V2 Non-blocking Engine"
-    details: "Optional dual-lane write-back architecture with staging buffer, priority queue, and Dead Letter Queue for write-heavy workloads."
-  - title: "Full Documentation"
-    details: "Bilingual (EN/JA) documentation covering cache strategies, encryption, V2 architecture, exceptions, and security audit."
+  - title: "Batch reads"
+    details: "Use the cache for routine lookups. In v1, read values or check key presence from one SQLite snapshot."
+    link: /en/snapshot_reads
+  - title: "JSON backends"
+    details: "Choose the standard json module or optional orjson per instance. The default auto setting uses orjson when available."
+    link: /en/json_compatibility
+  - title: "Async operations"
+    details: "Set worker counts, bound pending operations and control how long callers wait for admission."
+    link: /en/async_guide
+  - title: "Value encryption"
+    details: "Encrypt stored values with AES-GCM, ChaCha20-Poly1305 or Fernet."
+    link: /en/encryption_guide
+  - title: "Caching"
+    details: "Choose LRU for an entry budget, TTL for expiry or an unbounded cache."
+    link: /en/cache_strategies
+  - title: "Batched writes"
+    details: "Use v2 to control when pending changes reach SQLite and inspect failed writes."
+    link: /en/v2_architecture
 ---
