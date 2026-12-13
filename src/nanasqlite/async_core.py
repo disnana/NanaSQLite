@@ -72,12 +72,44 @@ class _Admission:
     """Shared across wrappers using the same executor; event-loop owned."""
 
     def __init__(self, limit: int | None) -> None:
+        self.limit = limit
         self.semaphore = asyncio.Semaphore(limit) if limit is not None else None
+        self.waiting = 0
+        self.admitted = 0
+        self.timed_out = 0
+        self.cancelled_waiting = 0
+        self.cancelled_active = 0
         self.active: set[asyncio.Future] = set()
         self.closing = False
         self.transaction_owner: asyncio.Task | None = None
         self.restore_done: asyncio.Future | None = None
         self.pool_failed = False
+
+    async def acquire(self, timeout: float | None) -> None:
+        semaphore = self.semaphore
+        if semaphore is None:
+            return
+        # An uncontended acquire does not suspend. wait_for(..., 0) would
+        # cancel even this successful path before the coroutine could start.
+        if not semaphore.locked():
+            await semaphore.acquire()
+            return
+        self.waiting += 1
+        try:
+            if timeout is None:
+                await semaphore.acquire()
+            elif timeout == 0:
+                raise asyncio.TimeoutError("No admission slot available")
+            else:
+                await asyncio.wait_for(semaphore.acquire(), timeout)
+        except asyncio.TimeoutError:
+            self.timed_out += 1
+            raise
+        except asyncio.CancelledError:
+            self.cancelled_waiting += 1
+            raise
+        finally:
+            self.waiting -= 1
 
     def check_owner(self) -> None:
         if self.restore_done is not None:
@@ -97,10 +129,12 @@ class _Admission:
 
     async def run_owned(self, future: asyncio.Future) -> Any:
         """Drain the exclusive worker before delivering even repeated cancellation."""
+        self.admitted += 1
         self.active.add(future)
         try:
             return await asyncio.shield(future)
         except asyncio.CancelledError:
+            self.cancelled_active += 1
             # A second cancellation must not allow rollback to race the worker.
             # wait() does not cancel its input, nor does it propagate its error.
             while not future.done():
@@ -207,7 +241,7 @@ class AsyncNanaSQLite:
             lock_timeout: ロック取得のタイムアウト秒数。Noneで無制限待機。
             max_pending_operations: Optional positive bound on submitted executor
                 jobs (running plus queued), shared by table children.
-            admission_timeout: Positive timeout in seconds for admission only;
+            admission_timeout: Non-negative seconds for admission, zero fails fast;
                 None waits indefinitely. Requires max_pending_operations.
             cache_consistency: "manual" (default) or "auto", inherited by children.
             validator: バリデーション用スキーマ
@@ -265,9 +299,9 @@ class AsyncNanaSQLite:
             isinstance(admission_timeout, bool)
             or not isinstance(admission_timeout, (int, float))
             or not math.isfinite(admission_timeout)
-            or admission_timeout <= 0
+            or admission_timeout < 0
         ):
-            raise ValueError("admission_timeout must be a positive finite number or None")
+            raise ValueError("admission_timeout must be a non-negative finite number or None")
         if admission_timeout is not None and max_pending is None:
             raise ValueError("admission_timeout requires max_pending_operations")
         # Unbounded jobs must be drained too, including cancelled callers.
@@ -554,10 +588,7 @@ class AsyncNanaSQLite:
             return await admission.run_owned(loop.run_in_executor(self._executor, func, *args))
         semaphore = admission.semaphore
         if semaphore is not None:
-            if self._admission_timeout is None:
-                await semaphore.acquire()
-            else:
-                await asyncio.wait_for(semaphore.acquire(), self._admission_timeout)
+            await admission.acquire(self._admission_timeout)
         try:
             if self._closed or self._closing or admission.closing:
                 raise NanaSQLiteClosedError("Database is closing or closed")
@@ -568,9 +599,34 @@ class AsyncNanaSQLite:
             if semaphore is not None:
                 semaphore.release()
             raise
+        admission.admitted += 1
         admission.active.add(future)
         future.add_done_callback(admission.completed)
-        return await asyncio.shield(future)
+        try:
+            return await asyncio.shield(future)
+        except asyncio.CancelledError:
+            admission.cancelled_active += 1
+            raise
+
+    def get_admission_stats(self) -> dict[str, int | float | None]:
+        """Read a copy of the shared executor counters on the owning event loop.
+
+        親子テーブル共通の受付状況を待たずに取得します。初期化と終了処理を除き、
+        受付後のキャンセルでも実行が終わるまでは active に含めます。
+        Counts individual jobs, including exclusive transaction and restore jobs.
+        timed_out counts slot timeouts only. A cancelled caller may have written data.
+        """
+        admission = self._admission
+        return {
+            "max_pending_operations": admission.limit,
+            "admission_timeout": self._admission_timeout,
+            "waiting": admission.waiting,
+            "active": len(admission.active),
+            "admitted": admission.admitted,
+            "timed_out": admission.timed_out,
+            "cancelled_waiting": admission.cancelled_waiting,
+            "cancelled_active": admission.cancelled_active,
+        }
 
     async def aget_status(self) -> dict[str, Any]:
         """Return payload-free persistence diagnostics."""
