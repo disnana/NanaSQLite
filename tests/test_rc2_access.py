@@ -35,7 +35,8 @@ def test_put_if_absent_race_and_cache(tmp_path, options):
         winner = outcomes.index(True)
         assert first["task"] == second["task"] == winner
         second["task"] = None
-        assert first.put_if_absent("task", "replacement") is False
+        inserted = first.put_if_absent("task", "replacement")
+        assert inserted is False
         assert first["task"] is None
         first._connection.execute("CREATE UNIQUE INDEX unique_value ON data(value)")
         with pytest.raises(apsw.ConstraintError):
@@ -48,7 +49,8 @@ def test_put_if_absent_race_and_cache(tmp_path, options):
 def test_put_if_absent_preflights_serialization_and_preserves_timeout():
     with NanaSQLite(":memory:", json_backend="json") as db:
         db.pragma("busy_timeout", 17)
-        assert db.put_if_absent("task", None)
+        inserted = db.put_if_absent("task", None)
+        assert inserted
         assert db._connection.execute("PRAGMA busy_timeout").fetchone() == (17,)
         with pytest.raises(TypeError):
             db.put_if_absent("task", object())
@@ -61,8 +63,10 @@ def test_nocase_preserves_requested_spellings(tmp_path):
     conn.execute("CREATE TABLE data(key TEXT COLLATE NOCASE PRIMARY KEY, value TEXT NOT NULL)")
     conn.close()
     with NanaSQLite(path) as db:
-        assert db.put_if_absent("Alice", None)
-        assert not db.put_if_absent("ALICE", 2)
+        inserted = db.put_if_absent("Alice", None)
+        assert inserted
+        inserted = db.put_if_absent("ALICE", 2)
+        assert not inserted
         keys = ["alice", "MISSING", "ALICE", "alice"]
         for chunk_size in [1, 900]:
             assert db.batch_get_snapshot(keys, chunk_size=chunk_size) == {"alice": None, "ALICE": None}
@@ -203,9 +207,12 @@ def test_busy_connection_and_invalid_inputs():
 
 async def test_async_access_and_aliases(tmp_path):
     async with AsyncNanaSQLite(str(tmp_path / "async.db"), read_pool_size=1) as db:
-        assert await db.aput_if_absent("a", {"n": 5})
-        assert not await db.put_if_absent("a", None)
-        assert await db.put_if_absent("b", {"n": 5})
+        inserted = await db.aput_if_absent("a", {"n": 5})
+        assert inserted
+        inserted = await db.put_if_absent("a", None)
+        assert not inserted
+        inserted = await db.put_if_absent("b", {"n": 5})
+        assert inserted
         assert await db.count_present(["b", "b", "a"], chunk_size=1) == 2
         assert await db.acount_present(["a", "missing"]) == 1
         assert await db.find_items_by("$.n", 5, limit=1) == [("a", {"n": 5})]
@@ -218,8 +225,10 @@ async def test_async_access_and_aliases(tmp_path):
 async def test_encrypted_key_access(tmp_path):
     aes = pytest.importorskip("cryptography.hazmat.primitives.ciphers.aead").AESGCM
     async with AsyncNanaSQLite(str(tmp_path / "encrypted.db"), encryption_key=aes.generate_key(128)) as db:
-        assert await db.put_if_absent("a", None)
-        assert not await db.put_if_absent("a", 1)
+        inserted = await db.put_if_absent("a", None)
+        assert inserted
+        inserted = await db.put_if_absent("a", 1)
+        assert not inserted
         assert await db.abatch_get_snapshot(["a"]) == {"a": None}
         assert await db.count_present(["a", "z"]) == 1
         assert [key async for key in db.iter_keys()] == ["a"]

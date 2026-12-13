@@ -21,22 +21,26 @@ def test_upsert_returns_affected_rowid(tmp_path, v2_mode):
         db.execute(_USERS)
         db.execute("CREATE TABLE log(id INTEGER PRIMARY KEY, updated_id INTEGER)")
         db.execute("CREATE TRIGGER log_update AFTER UPDATE ON users BEGIN INSERT INTO log VALUES(75, new.id); END")
-        assert [
-            db.upsert("users", {"email": name, "score": n}, ["email"]) for n, name in enumerate(["a", "b", "a"])
-        ] == [1, 2, 1]
-        assert db.upsert("users", {"email": "a"}, ["email"]) == 0
+        ids = [db.upsert("users", {"email": name, "score": n}, ["email"]) for n, name in enumerate(["a", "b", "a"])]
+        assert ids == [1, 2, 1]
+        row_id = db.upsert("users", {"email": "a"}, ["email"])
+        assert row_id == 0
         assert db.query("users", order_by="id") == [
             {"id": 1, "email": "a", "score": 2},
             {"id": 2, "email": "b", "score": 1},
         ]
         assert db.query("log") == [{"id": 75, "updated_id": 1}]
         db.execute("CREATE TABLE rowless(name TEXT PRIMARY KEY, v INT) WITHOUT ROWID")
-        assert db.upsert("rowless", {"name": "a", "v": 1}, ["name"]) is None
-        assert db.upsert("rowless", {"name": "a", "v": 2}, ["name"]) is None
+        row_id = db.upsert("rowless", {"name": "a", "v": 1}, ["name"])
+        assert row_id is None
+        row_id = db.upsert("rowless", {"name": "a", "v": 2}, ["name"])
+        assert row_id is None
         assert db.query("rowless") == [{"name": "a", "v": 2}]
         db.execute("CREATE TABLE shadowed(ROWID TEXT, name TEXT UNIQUE)")
-        assert db.upsert("shadowed", {"ROWID": "user-defined", "name": "test"}, ["name"]) == 1
-        assert db.upsert("key", "value") is None
+        row_id = db.upsert("shadowed", {"ROWID": "user-defined", "name": "test"}, ["name"])
+        assert row_id == 1
+        row_id = db.upsert("key", "value")
+        assert row_id is None
 
 
 @pytest.mark.parametrize("row", [{"n": 2}, {"n": 2, "label": "test", "tail": 9}, {"other": 2, "label": "test"}, None])
@@ -101,9 +105,12 @@ async def test_async_sql_and_index_metadata(tmp_path, read_pool_size):
         db.execute("CREATE INDEX idx_scores ON scores(twice)")
         db.import_from_dict_list("scores", [{"n": 1, "tail": 7, "label": "one"}, {"label": "two", "n": 2, "tail": 8}])
     async with AsyncNanaSQLite(path, read_pool_size=read_pool_size) as db:
-        assert await db.upsert("users", {"email": "a", "score": 2}, conflict_columns=["email"]) == 1
-        assert await db.aupsert("users", {"email": "b", "score": 4}, ["email"]) == 2
-        assert await db.aupsert("users", {"email": "a", "score": 7}, ["email"]) == 1
+        row_id = await db.upsert("users", {"email": "a", "score": 2}, conflict_columns=["email"])
+        assert row_id == 1
+        row_id = await db.aupsert("users", {"email": "b", "score": 4}, ["email"])
+        assert row_id == 2
+        row_id = await db.aupsert("users", {"email": "a", "score": 7}, ["email"])
+        assert row_id == 1
         assert await db.query("scores", order_by="n") == _EXPECTED
         assert await db.query_with_pagination("scores", order_by="n", offset=1) == _EXPECTED[1:]
         assert await db.query_with_pagination("scores", offset=2) == []
