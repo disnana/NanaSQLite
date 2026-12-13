@@ -6,7 +6,9 @@
 
 ## 日本語
 
-### [1.8.0rc1] - リリース候補（未公開）
+### [1.8.0rc1] - 2026-12-13
+
+**リリース候補**。安定版と分けて試すには、新しい仮想環境で `python -m pip install "nanasqlite==1.8.0rc1"` を実行してください。
 
 #### 1.7.1 からの変更点
 
@@ -1391,7 +1393,9 @@
 
 ## English
 
-### [1.8.0rc1] - Release candidate (unpublished)
+### [1.8.0rc1] - 2026-12-13
+
+**Release candidate.** To test it separately from the stable version, run `python -m pip install "nanasqlite==1.8.0rc1"` in a fresh virtual environment.
 
 #### Changes since 1.7.1
 

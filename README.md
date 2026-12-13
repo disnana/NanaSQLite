@@ -16,7 +16,7 @@
 
 ### What changed since 1.7.1
 
-**1.8.0rc1 is an unpublished release candidate.** Existing calls keep their defaults.
+**1.8.0rc1 is a release candidate dated 2026-12-13.** Existing calls keep their defaults.
 
 | Task | API or fix | Options and behavior |
 | --- | --- | --- |
@@ -40,11 +40,15 @@ Snapshots require idle v1 connections with immediate persistence, without TTL or
 
 ### 📦 Installation
 
-```bash
-pip install nanasqlite
-```
+Choose one command in a fresh virtual environment. Pin the release candidate to try the new APIs.
 
-The package name installs the published version. To try 1.8.0rc1, run `python -m pip install .` from this source tree in a fresh virtual environment. For the optional speed dependencies use `python -m pip install ".[speed]"` instead.
+| Version | PyPI installation |
+| --- | --- |
+| Stable | `python -m pip install nanasqlite` |
+| Release candidate | `python -m pip install "nanasqlite==1.8.0rc1"` |
+| Release candidate with the speed extra | `python -m pip install "nanasqlite[speed]==1.8.0rc1"` |
+
+For other extras, add `==1.8.0rc1` after the closing bracket to select the candidate.
 
 ```bash
 # Optional dependencies (orjson, lru-dict, nanalib)
@@ -316,7 +320,7 @@ db.sql_insert("users", {"name": "Alice", "age": 25})
 
 ### 1.7.1 からの変更点
 
-**1.8.0rc1 は未公開のリリース候補です。** 既存の呼び出しの既定動作は変わりません。
+**1.8.0rc1 は 2026-12-13 のリリース候補です。** 既存の呼び出しの既定動作は変わりません。
 
 | 目的 | API・修正 | オプションと動作 |
 | --- | --- | --- |
@@ -340,11 +344,15 @@ db.sql_insert("users", {"name": "Alice", "age": 25})
 
 ### 📦 インストール
 
-```bash
-pip install nanasqlite
-```
+新しい仮想環境で、次のいずれかを実行してください。新機能を試す場合はリリース候補の版を指定します。
 
-パッケージ名 `nanasqlite` を指定すると公開版が入ります。1.8.0rc1 を試すには、新しい仮想環境でこのソースツリーのルートから `python -m pip install .` を実行します。高速化用の依存関係も含める場合は `python -m pip install ".[speed]"` を使います。
+| バージョン | PyPI からのインストール |
+| --- | --- |
+| 安定版 | `python -m pip install nanasqlite` |
+| リリース候補 | `python -m pip install "nanasqlite==1.8.0rc1"` |
+| 高速化用の依存関係を含むリリース候補 | `python -m pip install "nanasqlite[speed]==1.8.0rc1"` |
+
+ほかのオプションでも、リリース候補を選ぶには閉じ括弧 `]` の直後に `==1.8.0rc1` を付けます。
 
 ```bash
 # 高速化オプション（orjson、lru-dict、nanalib）

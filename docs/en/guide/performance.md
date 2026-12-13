@@ -58,8 +58,8 @@ The **default behavior**. Data is cached in memory indefinitely once accessed.
 The `[speed]` extra installs `orjson`, `lru-dict` and `nanalib`. When you select `CacheType.LRU`, NanaSQLite uses `lru-dict` if available and otherwise uses `OrderedDict`. Measure cache hits and misses separately.
 
 ```bash
-# From the root of the 1.8.0rc1 source tree
-python -m pip install ".[speed]"
+# Release candidate with optional speed dependencies
+python -m pip install "nanasqlite[speed]==1.8.0rc1"
 ```
 
 The default `json_backend="auto"` selects `orjson` when available and standard `json` otherwise. To compare the two, explicitly select each backend, record `db.json_backend` and remeasure read and write latency and storage size on representative data. See [choosing a JSON backend](../../site/en/json_compatibility.md) for conversion examples and security advisories.

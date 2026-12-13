@@ -22,7 +22,7 @@ pip install nanasqlite
 pip install "nanasqlite[speed]"
 ```
 
-上記は公開版用です。未公開の [1.8.0rc1 の機能とオプション](./changelog.md)を試す場合は、新しい仮想環境でこのリポジトリのルートから `python -m pip install .` を実行してください。
+上記は安定版の手順です。[リリース候補 1.8.0rc1 の新機能とオプション](./changelog.md)を試すには、新しい仮想環境で `python -m pip install "nanasqlite==1.8.0rc1"` を実行してください。
 
 ## 学習パス
 

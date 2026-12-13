@@ -15,11 +15,17 @@
 
 ## インストール
 
-バリデーション機能を有効にするには、extra 付きでインストールします。
+入力検証を有効にするには、利用する版に合わせて次のいずれかを実行します。
 
 ```bash
-pip install nanasqlite[validation]
+# 安定版
+python -m pip install "nanasqlite[validation]"
+
+# リリース候補
+python -m pip install "nanasqlite[validation]==1.8.0rc1"
 ```
+
+zsh などでは `pip install nanasqlite[validation]` の角括弧がファイル名のパターンとして解釈されることがあります。上の例のように引用符で囲んでください。
 
 `validator` に `None` 以外を指定すると、作成時に `validkit-py` が使えるかを確認します。1.8.0rc1 では `AsyncNanaSQLite` も同期版と同じく、利用できなければ最初の操作を待たずに `ImportError` を送出します。既定の `validator=None` では追加のインストールは不要です。
 

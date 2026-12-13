@@ -82,7 +82,7 @@ NanaSQLite applies these SQLite optimizations by default:
 pip install nanasqlite
 ```
 
-These commands install the published package. To try the [new features and options in 1.8.0rc1](../../CHANGELOG.md#english) before publication, run `python -m pip install .` from this repository’s root in a fresh virtual environment.
+The command above installs the stable release. To try the [new features and options in the 1.8.0rc1 release candidate](../../CHANGELOG.md#english), run `python -m pip install "nanasqlite==1.8.0rc1"` in a fresh virtual environment.
 
 **Requirements:**
 - Python 3.9+

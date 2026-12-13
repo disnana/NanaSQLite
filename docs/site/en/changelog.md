@@ -4,7 +4,9 @@ outline: [2, 3]
 
 # Changelog
 
-### [1.8.0rc1] - Release candidate (unpublished)
+### [1.8.0rc1] - 2026-12-13
+
+**Release candidate.** To test it separately from the stable version, run `python -m pip install "nanasqlite==1.8.0rc1"` in a fresh virtual environment.
 
 #### Changes since 1.7.1
 

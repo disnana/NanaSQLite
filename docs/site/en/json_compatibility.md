@@ -1,6 +1,6 @@
 # Choosing a JSON backend
 
-**1.8.0rc1 (unpublished release candidate)** adds `json_backend` to both `NanaSQLite` and `AsyncNanaSQLite`. The default keeps the existing automatic selection. To keep serialization consistent across deployments, specify the same backend when opening each instance.
+**1.8.0rc1 (release candidate, 2026-12-13)** adds `json_backend` to both `NanaSQLite` and `AsyncNanaSQLite`. The default keeps the existing automatic selection. To keep serialization consistent across deployments, specify the same backend when opening each instance.
 
 | Setting | Selected backend | When to use it |
 | --- | --- | --- |

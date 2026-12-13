@@ -22,7 +22,7 @@ pip install nanasqlite
 pip install "nanasqlite[speed]"
 ```
 
-These commands install the published package. To try the [new features and options in 1.8.0rc1](./changelog.md) before publication, run `python -m pip install .` from this repository’s root in a fresh virtual environment.
+The commands above install the stable release. To try the [new features and options in the 1.8.0rc1 release candidate](./changelog.md), run `python -m pip install "nanasqlite==1.8.0rc1"` in a fresh virtual environment.
 
 ## Learning path
 
