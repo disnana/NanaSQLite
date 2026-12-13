@@ -31,7 +31,7 @@ import queue
 import weakref
 from collections.abc import AsyncIterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from typing import Any, Literal
 
 import apsw
@@ -86,19 +86,16 @@ class _Admission:
         """Drain the single transaction worker before delivering even repeated cancellation."""
         self.active.add(future)
         try:
-            cancelled = None
+            return await asyncio.shield(future)
+        except asyncio.CancelledError:
+            # A second cancellation must not allow rollback to race the worker.
+            # wait() does not cancel its input, nor does it propagate its error.
             while not future.done():
-                try:
-                    await asyncio.shield(future)
-                except asyncio.CancelledError as exc:
-                    cancelled = exc
-                except Exception:
-                    break  # Retrieve the worker failure below.
-            if cancelled is not None:
-                if not future.cancelled():
-                    future.exception()
-                raise cancelled
-            return future.result()
+                with suppress(asyncio.CancelledError):
+                    await asyncio.wait((future,))
+            if not future.cancelled():
+                future.exception()
+            raise
         finally:
             self.active.discard(future)
 
@@ -167,7 +164,6 @@ class AsyncNanaSQLite:
         v2_config: V2Config | None = None,
         *,
         json_backend: Literal["auto", "json", "orjson"] = "auto",
-        ttl_scope: Literal["cache", "database"] | None = None,
         **kwargs: Any,
     ) -> None:
         """
@@ -215,7 +211,9 @@ class AsyncNanaSQLite:
         read_pool_size = kwargs.get("read_pool_size", 0)
         cache_size = kwargs.get("cache_size")
         cache_ttl = kwargs.get("cache_ttl")
-        cache_persistence_ttl = _resolve_ttl_scope(cache_strategy, ttl_scope, kwargs.get("cache_persistence_ttl"))
+        cache_persistence_ttl = _resolve_ttl_scope(
+            cache_strategy, kwargs.get("ttl_scope"), kwargs.get("cache_persistence_ttl")
+        )
         encryption_mode = kwargs.get("encryption_mode", "aes-gcm")
         lock_timeout = kwargs.get("lock_timeout")
         # override coerce from kwargs if provided (v1 signature compatibility)
@@ -356,7 +354,7 @@ class AsyncNanaSQLite:
             if not getattr(self, "_is_connection_owner", True):
                 raise NanaSQLiteClosedError(f"Parent database connection is closed (table: {self._table!r})")
             raise NanaSQLiteClosedError("Database connection is closing or closed")
-        if self._admission is not None and self._admission.closing:
+        if self._admission.closing:
             raise NanaSQLiteClosedError("Parent database connection is closing or closed")
         # Cache hits bypass the executor. Check again after a shared initialization.
         self._admission.check_owner()

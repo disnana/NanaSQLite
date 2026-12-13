@@ -9,12 +9,12 @@ Reference for the asynchronous AsyncNanaSQLite class.
 ## AsyncNanaSQLite
 
 ```python
-class AsyncNanaSQLite(db_path: str, table: str = 'data', bulk_load: bool = False, optimize: bool = True, cache_size_mb: int = 64, max_workers: int = 5, strict_sql_validation: bool = True, validator: Any | None = None, coerce: bool = False, v2_mode: bool = False, v2_config: V2Config | None = None, *, json_backend: Literal['auto', 'json', 'orjson'] = 'auto', ttl_scope: Literal['cache', 'database'] | None = None, **kwargs: Any) -> None
+class AsyncNanaSQLite(db_path: str, table: str = 'data', bulk_load: bool = False, optimize: bool = True, cache_size_mb: int = 64, max_workers: int = 5, strict_sql_validation: bool = True, validator: Any | None = None, coerce: bool = False, v2_mode: bool = False, v2_config: V2Config | None = None, *, json_backend: Literal['auto', 'json', 'orjson'] = 'auto', **kwargs: Any) -> None
 ```
 
 Initializes the AsyncNanaSQLite interface.
 
-Pass `json_backend` and `ttl_scope` by keyword. Options such as `cache_strategy` are accepted through `**kwargs`.
+Pass `json_backend` by keyword. Cache options including `ttl_scope` and `cache_strategy` are accepted through `**kwargs`.
 
 **Parameters:**
 

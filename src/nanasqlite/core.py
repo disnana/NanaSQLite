@@ -2263,7 +2263,9 @@ class NanaSQLite(MutableMapping):
             # only on the first SELECT, without taking the WAL writer slot.
             # The left operand keeps the stored key's SQLite collation. Project
             # the requested spelling so NOCASE never manufactures extra keys.
-            columns = "count(*)" if count_only else ("req.column1, kv.value" if values else "req.column1")
+            columns = "req.column1, kv.value" if values else "req.column1"
+            if count_only:
+                columns = "count(*)"
             try:
                 # BEGIN can be interrupted after SQLite disables autocommit.
                 conn.execute("BEGIN DEFERRED")
@@ -2706,19 +2708,22 @@ class NanaSQLite(MutableMapping):
         with lock:
             scope = None
             if isinstance(self._cache, TTLCache):
+                strategy = "ttl"
                 positive, negative = self._cache.live_counts()
                 scope = "database" if self._persistent_ttl else "cache"
             elif self._lru_mode:
+                strategy = "lru"
                 values = self._data.values()
                 if not isinstance(values, list):
                     values = tuple(values)
                 negative = sum(value is MISSING for value in values)
                 positive = len(values) - negative
             else:
+                strategy = "unbounded"
                 positive = len(self._data)
                 negative = len(self._absent_keys)
             return {
-                "strategy": "ttl" if scope else ("lru" if self._lru_mode else "unbounded"),
+                "strategy": strategy,
                 "capacity": self._cache_size_raw,
                 "entries": positive + negative,
                 "positive_entries": positive,

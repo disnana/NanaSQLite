@@ -32,14 +32,13 @@ def __init__(
     v2_config: V2Config | None = None,
     *,
     json_backend: Literal["auto", "json", "orjson"] = "auto",
-    ttl_scope: Literal["cache", "database"] | None = None,
     **kwargs: Any,
 ) -> None
 ```
 
 Initializes the AsyncNanaSQLite interface.
 
-Pass `json_backend` and `ttl_scope` by keyword. Options such as `cache_strategy` are accepted through `**kwargs`.
+Pass `json_backend` by keyword. Cache options including `ttl_scope` and `cache_strategy` are accepted through `**kwargs`.
 
 **Parameters:**
 

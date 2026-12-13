@@ -32,14 +32,13 @@ def __init__(
     v2_config: V2Config | None = None,
     *,
     json_backend: Literal["auto", "json", "orjson"] = "auto",
-    ttl_scope: Literal["cache", "database"] | None = None,
     **kwargs: Any,
 ) -> None
 ```
 
 AsyncNanaSQLiteインターフェースを初期化します。
 
-`json_backend` と `ttl_scope` はキーワード専用です。`cache_strategy` など、署名にない設定は `**kwargs` で受け取ります。
+`json_backend` はキーワード専用です。`ttl_scope` や `cache_strategy` などのキャッシュ設定は `**kwargs` で受け取ります。
 
 **パラメータ:**
 

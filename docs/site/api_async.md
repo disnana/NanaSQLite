@@ -9,12 +9,12 @@ AsyncNanaSQLiteクラスの非同期メソッド一覧です。
 ## AsyncNanaSQLite
 
 ```python
-class AsyncNanaSQLite(db_path: str, table: str = 'data', bulk_load: bool = False, optimize: bool = True, cache_size_mb: int = 64, max_workers: int = 5, strict_sql_validation: bool = True, validator: Any | None = None, coerce: bool = False, v2_mode: bool = False, v2_config: V2Config | None = None, *, json_backend: Literal['auto', 'json', 'orjson'] = 'auto', ttl_scope: Literal['cache', 'database'] | None = None, **kwargs: Any) -> None
+class AsyncNanaSQLite(db_path: str, table: str = 'data', bulk_load: bool = False, optimize: bool = True, cache_size_mb: int = 64, max_workers: int = 5, strict_sql_validation: bool = True, validator: Any | None = None, coerce: bool = False, v2_mode: bool = False, v2_config: V2Config | None = None, *, json_backend: Literal['auto', 'json', 'orjson'] = 'auto', **kwargs: Any) -> None
 ```
 
 AsyncNanaSQLiteインターフェースを初期化します。
 
-`json_backend` と `ttl_scope` はキーワード専用です。`cache_strategy` など、署名にない設定は `**kwargs` で受け取ります。
+`json_backend` はキーワード専用です。`ttl_scope` や `cache_strategy` などのキャッシュ設定は `**kwargs` で受け取ります。
 
 **パラメータ:**
 

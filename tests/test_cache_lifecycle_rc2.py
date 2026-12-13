@@ -172,10 +172,12 @@ def test_refresh_memory_first_retains_pending_and_flushed_rows(tmp_path):
         child = db.table("orders")
         child["qty"] = 2
         child.refresh("qty")
-        assert len(child) == 1 and child["qty"] == 2
+        assert len(child) == 1
+        assert child["qty"] == 2
         db.flush(wait=True, check_errors=True)
         child.refresh("qty")
-        assert len(child) == 1 and child["qty"] == 2
+        assert len(child) == 1
+        assert child["qty"] == 2
     with NanaSQLite(path, table="orders") as reopened:
         assert reopened["qty"] == 2
 

@@ -215,10 +215,9 @@ async def test_begin_drains_accepted_work_and_rechecks_an_admission_waiter():
             write("before", 1)
 
         async def owner():
-            with pytest.raises(ValueError, match="abort"):
-                async with db.transaction():
-                    await db.aset("inside", 2)
-                    raise ValueError("abort")
+            async with db.transaction():
+                await db.aset("inside", 2)
+                raise ValueError("abort")
 
         prior = asyncio.create_task(db._run_in_executor(previous_job))
         try:
@@ -234,7 +233,8 @@ async def test_begin_drains_accepted_work_and_rechecks_an_admission_waiter():
         await prior
         with pytest.raises(NanaSQLiteTransactionError):
             await queued
-        await opening
+        with pytest.raises(ValueError, match="abort"):
+            await opening
         assert await db.abatch_get_snapshot(["before", "inside", "queued"]) == {"before": 1}
 
 
@@ -247,9 +247,12 @@ async def test_busy_context_commit_rolls_back_before_reuse(tmp_path):
             reader.execute("BEGIN")
             try:
                 reader.fetch_all("SELECT * FROM data")
-                with pytest.raises(NanaSQLiteDatabaseError, match="commit"):
+                async def write_while_busy():
                     async with db.transaction():
                         await db.aset("k", 2)
+
+                with pytest.raises(NanaSQLiteDatabaseError, match="commit"):
+                    await write_while_busy()
             finally:
                 reader.execute("ROLLBACK")
         assert await db.aget("k") == 1
@@ -345,6 +348,7 @@ async def test_transaction_key_iterator_checks_owner_even_with_a_buffered_page(t
             async def peer():
                 return await keys.__anext__()
 
+            competing_read = asyncio.create_task(peer())
             with pytest.raises(NanaSQLiteTransactionError):
-                await asyncio.create_task(peer())
+                await competing_read
             await keys.aclose()

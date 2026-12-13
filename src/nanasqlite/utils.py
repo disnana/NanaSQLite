@@ -226,8 +226,8 @@ class ExpiringDict(collections.abc.MutableMapping):
         if expired is not None and self._on_expire is not None:
             try:
                 self._on_expire(*expired)
-            except Exception as exc:  # pylint: disable=broad-exception-caught
-                logger.error("Error in ExpiringDict on_expire callback for key '%s': %s", expired[0], exc)
+            except Exception:  # pylint: disable=broad-exception-caught
+                logger.exception("Error in ExpiringDict on_expire callback")
 
     def live_counts(self, missing: Any) -> tuple[int, int]:
         """Count live entries without invoking expiration callbacks."""
