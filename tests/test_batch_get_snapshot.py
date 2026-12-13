@@ -255,7 +255,8 @@ def test_snapshot_does_not_hash_string_subclasses_to_filter_bindings():
     with NanaSQLite(":memory:") as db:
         db.batch_update({"a": 1, "b": 2})
         key = TrackedKey("b")
-        assert key == "b" and hash(key) == hash("b")
+        assert key == "b"
+        assert hash(key) == hash("b")
         hashes.clear()
         keys = ["a"] * 64 + [key]
         # One binding per query never needed hashing for the value lookup.
