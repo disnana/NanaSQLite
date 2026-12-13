@@ -83,9 +83,19 @@ _DEFAULT_BATCH_VALIDATOR = BaseHook.validate_batch_write
 _BEGIN_IMMEDIATE = "BEGIN IMMEDIATE"
 _NEGATIVE_CACHE_LIMIT = 4096
 _BATCH_GET_CHUNK_SIZE = 900
+_SNAPSHOT_SAMPLE_SIZE = 64
 _BATCH_GET_FULL_PLACEHOLDERS = ",".join("?" for _ in range(_BATCH_GET_CHUNK_SIZE))
 _SNAPSHOT_VALUES = ",".join("(?)" for _ in range(_BATCH_GET_CHUNK_SIZE))
 _JSON_PATH_STEP = re.compile(r'\.(?:"(?:[^"\\]|\\.)*"|[^".\[][^.\[]*)|\[(?:[0-9]+|#(?:-[0-9]+)?)\]', re.DOTALL)
+
+
+def _new_snapshot_keys(chunk: tuple[str, ...], seen: dict[str, None]) -> tuple[str, ...]:
+    """Filter repeated bindings without moving keys between input chunks."""
+    distinct = dict.fromkeys(chunk)
+    fresh = tuple(key for key in distinct if key not in seen)
+    if fresh:
+        seen.update(distinct)
+    return fresh
 
 
 def _resolve_json_backend(name: str) -> Literal["json", "orjson"]:
@@ -2274,8 +2284,12 @@ class NanaSQLite(MutableMapping):
         if not isinstance(keys, list):
             raise NanaSQLiteValidationError("keys must be a list of strings")
         requested = tuple(keys)
-        if not all(isinstance(key, str) for key in requested):
-            raise NanaSQLiteValidationError("keys must be a list of strings")
+        plain_keys = True
+        for key in requested:
+            if type(key) is not str:
+                if not isinstance(key, str):
+                    raise NanaSQLiteValidationError("keys must be a list of strings")
+                plain_keys = False
         if not isinstance(require_all, bool):
             raise NanaSQLiteValidationError("require_all must be a bool")
         if isinstance(chunk_size, bool) or not isinstance(chunk_size, int) or not 1 <= chunk_size <= _BATCH_GET_CHUNK_SIZE:
@@ -2301,6 +2315,22 @@ class NanaSQLite(MutableMapping):
             columns = "req.column1, kv.value" if values else "req.column1"
             if count_only:
                 columns = "count(*)"
+            prefix = f"SELECT {columns} FROM (VALUES "  # nosec B608
+            suffix = f") AS req CROSS JOIN {self._safe_table} AS kv WHERE kv.key = req.column1"
+            seen: dict[str, None] | None = None
+            # Only track duplicates when a small prefix shows repetition. Subclasses
+            # may customize equality or hashing, so keep their original bindings.
+            if (
+                plain_keys
+                and not count_only
+                and len(requested) >= _SNAPSHOT_SAMPLE_SIZE
+                and (not values or len(requested) > size)
+                and len(set(requested[:_SNAPSHOT_SAMPLE_SIZE])) < _SNAPSHOT_SAMPLE_SIZE
+            ):
+                # Shorter statements must not mask a user-specified SQL length limit.
+                max_sql_bytes = len(prefix) + 4 * min(size, len(requested)) - 1 + len(suffix.encode("utf-8"))
+                if max_sql_bytes <= conn.limit(apsw.SQLITE_LIMIT_SQL_LENGTH):
+                    seen = {}
             try:
                 # BEGIN can be interrupted after SQLite disables autocommit.
                 conn.execute("BEGIN DEFERRED")
@@ -2308,15 +2338,18 @@ class NanaSQLite(MutableMapping):
                 try:
                     for start in range(0, len(requested), size):
                         chunk = requested[start : start + size]
-                        if values and len(chunk) > 1:
+                        if seen is not None:
+                            chunk = _new_snapshot_keys(chunk, seen)
+                            if not chunk:
+                                continue
+                            # Bound temporary storage if a repetitive prefix is misleading.
+                            if len(seen) >= _BATCH_GET_CHUNK_SIZE:
+                                seen = None
+                        elif values and len(chunk) > 1:
                             # A repeated key must not copy a large value for every occurrence.
                             chunk = tuple(dict.fromkeys(chunk))
                         marks = _SNAPSHOT_VALUES[: 4 * len(chunk) - 1]
-                        sql = (  # nosec B608
-                            f"SELECT {columns} FROM (VALUES {marks}) AS req "
-                            f"CROSS JOIN {self._safe_table} AS kv WHERE kv.key = req.column1"
-                        )
-                        cursor.execute(sql, chunk)
+                        cursor.execute(f"{prefix}{marks}{suffix}", chunk)
                         if count_only:
                             count += next(cursor)[0]
                         elif values:
@@ -2340,12 +2373,13 @@ class NanaSQLite(MutableMapping):
         # Release the reader before running custom decoders or decryption.
         if count_only:
             return count
+        checked_keys = seen if seen is not None else requested
         if not values:
-            for key in requested:
+            for key in checked_keys:
                 result.setdefault(key, False)
         else:
             if require_all:
-                for key in requested:
+                for key in checked_keys:
                     if key not in result:
                         raise KeyError(key)
             decode = self._bulk_decoder()
