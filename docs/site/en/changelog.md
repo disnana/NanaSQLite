@@ -4,6 +4,10 @@ outline: [2, 3]
 
 # Changelog
 
+### Unreleased
+
+- The sync and async versions of `batch_get_snapshot()` and `batch_contains_snapshot()` can now skip redundant SQLite lookups across chunks when many input strings repeat. Each call still uses one snapshot. When reading values, `require_all=True` still reports the first missing key in input order. See [snapshot reads with repeated keys](/en/snapshot_reads.md).
+
 ### [1.8.0rc3] - 2026-12-13
 
 **Unpublished release candidate dated 2026-12-13 UTC.** Try the [upgrade and restore checks for RC2 users](/en/rc3.md) on a copy of your database. See [Large exports, grouped writes and async admission](/en/scale_options.md) for examples and trade-offs.
