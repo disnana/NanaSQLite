@@ -106,7 +106,8 @@ async def test_foreign_tasks_cannot_join_transaction_through_cache_child_or_pool
         child = await db.table("child")
         await db.aset("k", 1)
         await child.aset("count", 1)
-        with pytest.raises(ValueError, match="abort"):
+
+        async def abort_transaction():
             async with db.transaction():
                 await db.aset("k", 2)
                 count = await child.aincrement("count")
@@ -136,6 +137,9 @@ async def test_foreign_tasks_cannot_join_transaction_through_cache_child_or_pool
                 with pytest.raises(NanaSQLiteTransactionError):
                     await child.commit()
                 raise ValueError("abort")
+
+        with pytest.raises(ValueError, match="abort"):
+            await abort_transaction()
         assert await db.aget("k") == 1
         assert await child.aget("count") == 1
         await asyncio.create_task(child.aset("after", 4))

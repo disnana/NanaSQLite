@@ -2222,12 +2222,14 @@ class NanaSQLite(MutableMapping):
     @overload
     def _read_snapshot(
         self, keys: list[str], chunk_size: int, *, values: bool, require_all: bool, count_only: Literal[True]
-    ) -> int: ...
+    ) -> int:
+        """Return a scalar count of distinct matching input keys."""
 
     @overload
     def _read_snapshot(
         self, keys: list[str], chunk_size: int, *, values: bool, require_all: bool, count_only: Literal[False] = False
-    ) -> dict[str, Any]: ...
+    ) -> dict[str, Any]:
+        """Return values or presence flags keyed by the requested spelling."""
 
     def _read_snapshot(
         self, keys: list[str], chunk_size: int, *, values: bool, require_all: bool, count_only: bool = False
