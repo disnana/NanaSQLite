@@ -561,6 +561,7 @@ class AsyncNanaSQLite:
         while True:
             page = await self._run_in_executor(self._db._iter_keys_page, after_key, batch_size)
             for key in page:
+                self._admission.check_owner()
                 yield key
             if len(page) < batch_size:
                 return

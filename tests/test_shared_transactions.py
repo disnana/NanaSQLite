@@ -327,3 +327,20 @@ async def test_interrupted_begin_cannot_cancel_accepted_work_or_leave_an_owner(c
         assert not await db.in_transaction()
         await asyncio.create_task(db.aset("after", 1))
         assert await db.aget("after") == 1
+
+
+@pytest.mark.asyncio
+async def test_transaction_key_iterator_checks_owner_even_with_a_buffered_page(tmp_path):
+    async with AsyncNanaSQLite(str(tmp_path / "scan.db")) as db:
+        await db.batch_update({"a": 1, "b": 2, "c": 3})
+        async with db.transaction():
+            keys = db.aiter_keys(batch_size=3)
+            first = await keys.__anext__()
+            assert first == "a"
+
+            async def peer():
+                return await keys.__anext__()
+
+            with pytest.raises(NanaSQLiteTransactionError):
+                await asyncio.create_task(peer())
+            await keys.aclose()
