@@ -20,6 +20,7 @@ export default defineConfig({
                 items: [
                     { text: '導入ガイド', link: '/guide' },
                     { text: 'クイックリファレンス', link: '/quick_reference' },
+                    { text: 'RC2 から RC3 への移行', link: '/rc3' },
                     { text: '変更履歴 (Changelog)', link: '/changelog' }
                 ]
             },
@@ -29,7 +30,7 @@ export default defineConfig({
                     { text: '非同期サポート', link: '/async_guide' },
                     { text: 'トランザクション', link: '/transaction_guide' },
                     { text: 'RC2 の使い分けと移行', link: '/rc2' },
-                    { text: '大量データと受付制御（開発版）', link: '/scale_options' },
+                    { text: '大量データと受付制御', link: '/scale_options' },
                     { text: 'スナップショット読み取り', link: '/snapshot_reads' },
                     { text: 'JSON バックエンドの選択', link: '/json_compatibility' },
                     { text: 'バリデーション', link: '/validation_guide' },
@@ -88,6 +89,7 @@ export default defineConfig({
                         items: [
                             { text: 'Tutorial', link: '/en/guide' },
                             { text: 'Quick Reference', link: '/en/quick_reference' },
+                            { text: 'Upgrading from RC2 to RC3', link: '/en/rc3' },
                             { text: 'Changelog', link: '/en/changelog' }
                         ]
                     },
@@ -97,7 +99,7 @@ export default defineConfig({
                             { text: 'Async Support', link: '/en/async_guide' },
                             { text: 'Transactions', link: '/en/transaction_guide' },
                             { text: 'Choosing and upgrading to RC2', link: '/en/rc2' },
-                            { text: 'Scaling options (development)', link: '/en/scale_options' },
+                            { text: 'Large exports and async admission', link: '/en/scale_options' },
                             { text: 'Snapshot reads', link: '/en/snapshot_reads' },
                             { text: 'JSON backends', link: '/en/json_compatibility' },
                             { text: 'Validation', link: '/en/validation_guide' },

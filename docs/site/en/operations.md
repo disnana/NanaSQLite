@@ -1,8 +1,8 @@
 # Persistence diagnostics, admission limits and streaming
 
-Check transaction ownership and V2 flush results before retrying writes. [Choosing an operation and upgrading to RC2](./rc2)
+Check transaction ownership and V2 flush results before retrying writes. [Upgrading from RC2 to RC3](./rc3.md)
 
-These APIs are available starting in v1.6.1. Existing settings remain the default.
+The original diagnostics, admission limits and item scans date back to v1.6.1. RC3 adds options for resuming exports and handling overload.
 
 In v1.6.2, `table()` children and grandchildren inherit encryption and SQL validation settings. Existing child-table plaintext is not automatically migrated. Before migration, back up the database, read values using the previous settings, rewrite them using encryption, and verify both persisted ciphertext and successful decryption.
 
@@ -55,9 +55,9 @@ async def save():
         await db.aset("settings", {"theme": "dark"})
 ```
 
-The optional limit covers running plus queued executor jobs and is shared by table children. Cache-only reads do not need a slot. The default `None` preserves unbounded admission. A positive `admission_timeout` raises `asyncio.TimeoutError` before submission; `None` waits for capacity. It does not limit SQL execution time.
+The optional limit covers running plus queued executor jobs and is shared by table children. Cache-only reads do not need a slot. The default `None` preserves unbounded admission. With a positive `admission_timeout`, the client raises `asyncio.TimeoutError` before submission if the wait exceeds that many seconds. `None` waits for capacity. SQL execution time is independent.
 
-On the [development branch](./scale_options.md), `admission_timeout=0` rejects immediately when no slot is available. Call `db.get_admission_stats()` for current waiters and cumulative slot timeouts.
+In [1.8.0rc3](./scale_options.md), `admission_timeout=0` rejects immediately when no slot is available. Call `db.get_admission_stats()` for current waiters and cumulative slot timeouts.
 
 Cancellation after submission does not undo a write or free capacity until the actual worker completes. Check the outcome before retrying a cancelled write. Closing rejects new work and drains accepted work even with the default unbounded admission. Cancellation of the caller awaiting `close()` does not cancel cleanup; await `close()` again to observe completion. Lazy initialization is also shielded and drained. If an open transaction prevents closing, roll it back or commit it before retrying `close()`.
 
@@ -65,7 +65,7 @@ This does not bound user-created waiting coroutines or the separate v2 write-bac
 
 ## Stream persisted pairs
 
-On the [development branch](./scale_options.md), resume key-value exports with `after_key` or use `iter_values` and `aiter_values` for values alone. Choose temporary SQL storage with `temp_store`.
+In [1.8.0rc3](./scale_options.md), resume key-value exports with `after_key` or use `iter_values` and `aiter_values` for values alone. Choose temporary SQL storage with `temp_store`.
 
 `db.iter_items(batch_size=256)` and `db.aiter_items(batch_size=256)` yield key/value pairs in key order with bounded keyset pages. Decryption and read hooks are applied without populating the cache. No cursor or connection lock survives a yield. Memory also depends on individual value sizes.
 
@@ -85,4 +85,4 @@ Checks and cache use share a lock. Transactional entries are not reused, protect
 
 Auto mode supports immediate persistence, including normal TTL/LRU caches and encryption. It rejects v2, memory-first and persistence TTL, avoiding conflicts with unsaved values and expiration management. Polling costs extra time, and own-connection writes also invalidate caches; retain manual mode for the fastest cached reads.
 
-To combine related keys in one result, use [snapshot reads](./snapshot_reads.md) in 1.8.0rc2. The first read determines the snapshot across all SQL chunks. Ordinary `auto` checks continue to work independently on later cached reads.
+To combine related keys in one result, use [snapshot reads](./snapshot_reads.md). The first read determines the snapshot across all SQL chunks. Ordinary `auto` checks continue to work independently on later cached reads.

@@ -14,7 +14,7 @@ A step-by-step guide to learning NanaSQLite from basics to advanced features.
 pip install nanasqlite
 ```
 
-The command above installs the stable release. To try the [new features and options in the 1.8.0rc2 release candidate](../../../CHANGELOG.md#english), run `python -m pip install "nanasqlite==1.8.0rc2"` in a fresh virtual environment.
+The command above installs the stable release. To try the [unpublished 1.8.0rc3 release candidate](../../site/en/rc3.md), run `python -m pip install .` from the root of the RC3 source tree in a fresh virtual environment.
 
 ## Learning path
 
@@ -101,7 +101,7 @@ with NanaSQLite("tutorial.db") as db:
     db["dict"] = {"nested": {"deeply": {"value": 123}}}
 ```
 
-**Note:** In 1.8.0rc2, select `json_backend="json"` to use standard `json` and convert types such as `datetime` before writing. The default `"auto"` uses `orjson` when available. See [choosing a JSON backend](../../site/en/json_compatibility.md).
+**Note:** In RC2 and RC3, select `json_backend="json"` to use standard `json` and convert types such as `datetime` before writing. The default `"auto"` uses `orjson` when available. See [choosing a JSON backend](../../site/en/json_compatibility.md).
 
 ## Lesson 3: Dictionary Operations
 
@@ -199,7 +199,7 @@ with NanaSQLite("tutorial.db", bulk_load=True) as db:
 
 Save related changes together with `batch_update()`. Larger batches can reduce commit overhead while increasing memory use and the time other writers wait.
 
-Use `batch_get()` for repeated cached reads. For a price and currency that must agree, use [snapshot reads](../../site/en/snapshot_reads.md) in 1.8.0rc2. Here `chunk_size=1` splits the SQL queries while preserving one snapshot.
+Use `batch_get()` for repeated cached reads. For a price and currency that must agree, use [snapshot reads](../../site/en/snapshot_reads.md) in RC2 and RC3. Here `chunk_size=1` splits the SQL queries while preserving one snapshot.
 
 ```python
 from nanasqlite import NanaSQLite

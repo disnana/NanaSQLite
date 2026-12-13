@@ -21,7 +21,7 @@ Pass `json_backend`, `temp_store` and `ttl_scope` by keyword. Options such as `c
 - `db_path` (str): Path to the SQLite database file.
 - `table` (str, optional): Table name to use for storage. Defaults to `"data"`.
 - `json_backend` (keyword-only, 1.8.0rc2) — `"auto"` (default) uses `orjson` if importable, otherwise standard `json`. Set `"json"` or `"orjson"` to require a specific backend.
-- [Development only](/en/scale_options.md) — `temp_store` accepts `"default"` (SQLite build default), `"file"` or `"memory"`. The default `None` uses MEMORY on the main connection with `optimize=True` and leaves its initial setting alone with `False`. Restore configures new handles too. Invalid inputs raise `NanaSQLiteValidationError`.
+- [`temp_store` in 1.8.0rc3](/en/scale_options.md) accepts `"default"` (SQLite build default), `"file"` or `"memory"`. The default `None` uses MEMORY on the main connection with `optimize=True` and leaves its initial setting alone with `False`. Restore configures new handles too. Invalid inputs raise `NanaSQLiteValidationError`.
 - Choose `"unbounded"` (default), `"lru"` or `"ttl"` for `cache_strategy`. Set `cache_size` in entries and `cache_ttl` in seconds.
 - Use `ttl_scope` with settings such as `cache_strategy="ttl", cache_ttl=60`. With `"cache"`, only the cached entry expires. With `"database"`, detection of expiry also triggers an attempt to delete the unchanged stored row. Cached misses, capacity evictions and cache clears never trigger row deletion.
 - `ttl_scope=None` (default) follows the existing `cache_persistence_ttl` setting. `False` (default) means `"cache"` and `True` means `"database"`. Conflicting settings, unknown values and explicit scopes on non-TTL caches raise `NanaSQLiteValidationError`.
@@ -318,7 +318,7 @@ Reads key-value pairs in ascending key order, one page at a time. Decodes values
 
 In V2, iteration flushes pending writes first and raises `NanaSQLiteDatabaseError` if failures remain. Later pages can see concurrent changes. For a stable export, iterate over a verified backup.
 
-On the development branch, pass the last processed key as `after_key` to resume strictly after it. The default `None` starts at the beginning.
+In 1.8.0rc3, pass the last processed key as `after_key` to resume strictly after it. The default `None` starts at the beginning.
 
 
 ---
@@ -329,7 +329,7 @@ On the development branch, pass the last processed key as `after_key` to resume 
 def iter_values(batch_size: int = 1000, *, after_key: str | None = None) -> Iterator[Any]
 ```
 
-[Development only](/en/scale_options.md). Reads one page at a time and yields individual decoded values in key order, retaining duplicates. Applies `after_read` without filling the cache. `after_key` excludes the boundary key. Choose `iter_items` to save a resume key. V2 flushes before iteration. Later pages can see intervening changes.
+[New in 1.8.0rc3](/en/scale_options.md). Reads one page at a time and yields individual decoded values in key order, retaining duplicates. Applies `after_read` without filling the cache. `after_key` excludes the boundary key. Choose `iter_items` to save a resume key. V2 flushes before iteration. Later pages can see intervening changes.
 
 
 ---
@@ -593,7 +593,7 @@ Reports current cache occupancy for this instance. Keys, values and cumulative h
 def batch_update(mapping: dict[str, Any]) -> None
 ```
 
-Validates and converts all entries first. V1 commits a standalone call in one transaction. On the [development branch](/en/scale_options.md), a batch inside `transaction()` uses a savepoint. The outer transaction commits parent and child changes. On RC2, call outside an explicit transaction. V2 and `memory_first` accept the batch for write-back together. Persistence may span multiple commits or fail later. Check the outcome with `db.flush(wait=True, check_errors=True)`.
+Validates and converts all entries first. V1 commits a standalone call in one transaction. In [1.8.0rc3](/en/scale_options.md), a batch inside `transaction()` uses a savepoint. The outer transaction commits parent and child changes. On RC2, call outside an explicit transaction. V2 and `memory_first` accept the batch for write-back together. Persistence may span multiple commits or fail later. Check the outcome with `db.flush(wait=True, check_errors=True)`.
 
 
 ---
@@ -606,7 +606,7 @@ def batch_update_partial(mapping: dict[str, Any]) -> dict[str, str]
 
 Processes accepted entries as a batch and returns a dictionary mapping rejected keys to validation or serialization errors. Check V2 persistence separately with `flush`.
 
-On the [development branch](/en/scale_options.md), V1 uses a savepoint for accepted changes inside `transaction()`. Rejections alone leave the transaction active. On RC2, call outside an explicit transaction.
+In [1.8.0rc3](/en/scale_options.md), V1 uses a savepoint for accepted changes inside `transaction()`. Rejections alone leave the transaction active. On RC2, call outside an explicit transaction.
 
 With TTL disabled and the built-in `UniqueHook("email", use_index=True)` as the only hook, a batch of new string keys and dictionaries with string email addresses can reuse one scan of existing values for duplicate checks. The first accepted value wins. Updates and mixed types use the ordinary checks. Use a SQL `UNIQUE` constraint to enforce uniqueness across connections.
 
@@ -619,7 +619,7 @@ With TTL disabled and the built-in `UniqueHook("email", use_index=True)` as the 
 def batch_delete(keys: list[str]) -> None
 ```
 
-In V1 a standalone delete updates the cache after commit. On the [development branch](/en/scale_options.md), a batch inside `transaction()` uses a savepoint and the outer transaction decides when to commit. On RC2, call outside an explicit transaction. V2 schedules deletes for write-back.
+In V1 a standalone delete updates the cache after commit. In [1.8.0rc3](/en/scale_options.md), a batch inside `transaction()` uses a savepoint and the outer transaction decides when to commit. On RC2, call outside an explicit transaction. V2 schedules deletes for write-back.
 
 
 ---

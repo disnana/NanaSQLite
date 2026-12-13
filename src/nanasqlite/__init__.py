@@ -40,7 +40,7 @@ from .exceptions import (
 from .hooks import CheckHook, ForeignKeyHook, PydanticHook, UniqueHook, ValidkitHook
 from .protocols import NanaHook
 
-__version__ = "1.8.0rc2"
+__version__ = "1.8.0rc3"
 __author__ = "Disnana"
 __all__ = [
     "NanaSQLite",

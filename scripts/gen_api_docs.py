@@ -431,7 +431,7 @@ def generate_class_md(cls_obj, title, description="", lang="ja"):
             if is_async and name in ("aupsert", "abatch_update", "abatch_update_partial", "abatch_delete", "afind_by"):
                 source_name = name[1:]
             if source_name in (
-                *BATCH_READ_METHODS, *RC2_METHODS, "get_admission_stats", "batch_delete",
+                *BATCH_READ_METHODS, *RC2_METHODS, "get_admission_stats", "batch_delete", "arestore",
                 "iter_items", "aiter_items", "iter_values", "aiter_values", "table", "alist_indexes", "list_indexes",
                 "upsert", "items", "values", "aitems", "avalues", "find_by", "batch_update", "batch_update_partial",
             ):

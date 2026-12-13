@@ -14,7 +14,7 @@
 pip install nanasqlite
 ```
 
-上記は安定版の手順です。[リリース候補 1.8.0rc2 の新機能とオプション](../../../CHANGELOG.md#日本語)を試すには、新しい仮想環境で `python -m pip install "nanasqlite==1.8.0rc2"` を実行してください。
+上記は安定版の手順です。[未公開のリリース候補 1.8.0rc3](../../site/rc3.md)を試すには、新しい仮想環境で RC3 のソースツリーのルートから `python -m pip install .` を実行してください。
 
 ## 学習パス
 
@@ -101,7 +101,7 @@ with NanaSQLite("tutorial.db") as db:
     db["dict"] = {"nested": {"deeply": {"value": 123}}}
 ```
 
-**注意:** 1.8.0rc2 では `json_backend="json"` で標準の `json` を選べます。その場合は `datetime` などを保存前に変換してください。既定の `"auto"` は `orjson` があればそれを使います。詳細は [JSON バックエンドの選択](../../site/json_compatibility.md)を参照してください。
+**注意:** RC2 と RC3 では `json_backend="json"` で標準の `json` を選べます。その場合は `datetime` などを保存前に変換してください。既定の `"auto"` は `orjson` があればそれを使います。詳細は [JSON バックエンドの選択](../../site/json_compatibility.md)を参照してください。
 
 ## レッスン3: 辞書操作
 
@@ -199,7 +199,7 @@ with NanaSQLite("tutorial.db", bulk_load=True) as db:
 
 一緒に変更する値は `batch_update()` でまとめて保存します。バッチを大きくするほどコミット回数は減りますが、書き込み中の待ち時間やメモリ使用量は増え得ます。
 
-繰り返しの参照には `batch_get()` を使います。価格と通貨を同じ時点で読みたい場合は、1.8.0rc2 の[スナップショット読み取り](../../site/snapshot_reads.md)を使います。例では `chunk_size=1` で SQL を分けても一つの読み取り時点を保ちます。
+繰り返しの参照には `batch_get()` を使います。価格と通貨を同じ時点で読みたい場合は、RC2 と RC3 の[スナップショット読み取り](../../site/snapshot_reads.md)を使います。例では `chunk_size=1` で SQL を分けても一つの読み取り時点を保ちます。
 
 ```python
 from nanasqlite import NanaSQLite

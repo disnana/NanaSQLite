@@ -13,8 +13,8 @@ hero:
       text: 今すぐ始める
       link: /guide
     - theme: alt
-      text: 1.8.0rc2 の変更点
-      link: /changelog
+      text: 1.8.0rc3 を試す
+      link: /rc3
     - theme: alt
       text: GitHub
       link: https://github.com/disnana/NanaSQLite

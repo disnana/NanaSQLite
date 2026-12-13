@@ -14,11 +14,21 @@
 
 ## English
 
-**Development branch · unreleased.** [Large exports, grouped writes and async admission](docs/site/en/scale_options.md) covers resuming `iter_items` with `after_key`, `iter_values`, `temp_store`, V1 batches in parent/child transactions, `admission_timeout=0` and `get_admission_stats()`. The published RC2 package predates these additions.
+### Trying 1.8.0rc3
 
-### What changed since 1.7.1
+**Unpublished release candidate · 2026-12-13 UTC.** Back up your database and work on a copy. The [RC2 to RC3 upgrade guide](docs/site/en/rc3.md) includes a runnable restore check.
 
-**1.8.0rc2 is a release candidate dated 2026-12-13.** Review the [RC2 upgrade guide](docs/site/en/rc2.md) before changing versions.
+| Change since RC2 | When to use it |
+| --- | --- |
+| [Restore with a read pool](docs/site/en/async_guide.md) | Close other clients and call `await db.arestore(path)` on the parent to refresh pooled SQL reads. Keep `read_pool_size=0` for in-memory databases and empty paths. |
+| [Resume a scan](docs/site/en/scale_options.md) | Pass the last processed key as `after_key` to `iter_items`. Use `iter_values` for values alone. Later pages may see new writes. |
+| [Group V1 batches](docs/site/en/transaction_guide.md) | Commit parent and child batches together inside `transaction()`. Check rejections from `batch_update_partial`. |
+| [Configure temporary storage](docs/site/en/scale_options.md) | Set `temp_store` for the main connection and pooled readers. The default `None` preserves prior behavior. |
+| [Reject excess async work](docs/site/en/scale_options.md) | With `max_pending_operations` set, `admission_timeout=0` raises `asyncio.TimeoutError` when full. Inspect `get_admission_stats()` without `await`. |
+
+### Earlier changes from 1.7.1 through RC2
+
+See the [RC2 upgrade guide](docs/site/en/rc2.md) for examples and compatibility checks.
 
 | Task | API or fix | Options and behavior |
 | --- | --- | --- |
@@ -47,15 +57,15 @@ Snapshots require idle v1 connections with immediate persistence, without TTL or
 
 ### 📦 Installation
 
-Choose one command in a fresh virtual environment. Pin the release candidate to try the new APIs.
+Choose one command in a fresh virtual environment. Run the RC3 commands from the root of the RC3 source tree.
 
-| Version | PyPI installation |
+| Version | Installation |
 | --- | --- |
 | Stable | `python -m pip install nanasqlite` |
-| Release candidate | `python -m pip install "nanasqlite==1.8.0rc2"` |
-| Release candidate with the speed extra | `python -m pip install "nanasqlite[speed]==1.8.0rc2"` |
+| 1.8.0rc3 from source | `python -m pip install .` |
+| 1.8.0rc3 from source with the speed extra | `python -m pip install ".[speed]"` |
 
-For other extras, add `==1.8.0rc2` after the closing bracket to select the candidate.
+For other RC3 extras, replace `speed` with the desired extra in `".[speed]"`.
 
 ```bash
 # Optional dependencies (orjson, lru-dict, nanalib)
@@ -255,8 +265,7 @@ db = NanaSQLite("mydata.db",
 
 # v1.2.0 Read-Only Connection Pool (Async only)
 async with AsyncNanaSQLite("mydata.db", read_pool_size=5) as db:
-    # Heavy read operations (query, fetch_all) use the pool automatically
-    # allowing parallel execution without blocking writes or other reads
+    # The parent can use pooled SQL reads outside explicit transactions.
     results = await asyncio.gather(
         db.query("logs", where="level=?", parameters=("ERROR",)),
         db.query("logs", where="level=?", parameters=("INFO",)),
@@ -325,11 +334,21 @@ db.sql_insert("users", {"name": "Alice", "age": 25})
 
 ## 日本語
 
-**開発版限定・未リリース**　[大量データの処理と非同期の受付制御](docs/site/scale_options.md)で、`iter_items` の `after_key` による再開、`iter_values`、`temp_store`、V1 の親子取引でのバッチ、`admission_timeout=0` と `get_admission_stats()` を紹介します。公開済み RC2 には含まれていません。
+### 1.8.0rc3 を試す
 
-### 1.7.1 からの変更点
+**未公開のリリース候補です（2026-12-13 UTC）。** DB をバックアップし、コピーでお試しください。[RC2 から RC3 への移行ガイド](docs/site/rc3.md)に復元を確かめる実行例があります。
 
-**1.8.0rc2 は 2026-12-13 のリリース候補です。** 更新前に [RC2 の使い分けと移行](docs/site/rc2.md)をご確認ください。
+| RC2 からの変更点 | 使いどころ |
+| --- | --- |
+| [読み取りプールを使った復元](docs/site/async_guide.md) | 他のクライアントを閉じ、親の `await db.arestore(path)` で復元後にプールを再作成します。メモリ DB と空パスでは `read_pool_size=0` を使います。 |
+| [走査の再開](docs/site/scale_options.md) | `iter_items` の `after_key` に処理済みの最後のキーを指定します。値だけなら `iter_values` を使います。ページ間に更新が見える場合があります。 |
+| [V1 バッチの一括確定](docs/site/transaction_guide.md) | `transaction()` 内で親子のバッチをまとめます。`batch_update_partial` の拒否結果を確認してください。 |
+| [一時領域の選択](docs/site/scale_options.md) | 主接続とプールの一時領域を `temp_store` で指定します。既定の `None` は従来の設定を維持します。 |
+| [非同期の受付制御](docs/site/scale_options.md) | `max_pending_operations` と `admission_timeout=0` を指定すると満杯時に即座に `asyncio.TimeoutError` が発生します。`get_admission_stats()` は `await` なしで呼びます。 |
+
+### 1.7.1 から RC2 までの変更点
+
+使用例と互換性については [RC2 の使い分けと移行](docs/site/rc2.md)をご確認ください。
 
 | 目的 | API・修正 | オプションと動作 |
 | --- | --- | --- |
@@ -358,15 +377,15 @@ db.sql_insert("users", {"name": "Alice", "age": 25})
 
 ### 📦 インストール
 
-新しい仮想環境で、次のいずれかを実行してください。新機能を試す場合はリリース候補の版を指定します。
+新しい仮想環境で、次のいずれかを実行してください。RC3 はソースツリーのルートでインストールします。
 
-| バージョン | PyPI からのインストール |
+| バージョン | インストール |
 | --- | --- |
 | 安定版 | `python -m pip install nanasqlite` |
-| リリース候補 | `python -m pip install "nanasqlite==1.8.0rc2"` |
-| 高速化用の依存関係を含むリリース候補 | `python -m pip install "nanasqlite[speed]==1.8.0rc2"` |
+| 1.8.0rc3 のソースから | `python -m pip install .` |
+| 1.8.0rc3 のソースから高速化用の依存関係を含める | `python -m pip install ".[speed]"` |
 
-ほかのオプションでも、リリース候補を選ぶには閉じ括弧 `]` の直後に `==1.8.0rc2` を付けます。
+RC3 にほかのオプションを追加する場合は `".[speed]"` の `speed` を希望のオプション名に置き換えます。
 
 ```bash
 # 高速化オプション（orjson、lru-dict、nanalib）
@@ -567,7 +586,7 @@ db = NanaSQLite("mydata.db",
 
 # v1.2.0 読み取り専用接続プール（非同期のみ）
 async with AsyncNanaSQLite("mydata.db", read_pool_size=5) as db:
-    # 重い読み取り操作（query, fetch_all）は自動的にプールを使用
+    # 明示取引の外で親の SQL 読み取りにプールを利用
     results = await asyncio.gather(
         db.query("logs", where="level=?", parameters=("ERROR",)),
         db.query("logs", where="level=?", parameters=("INFO",))

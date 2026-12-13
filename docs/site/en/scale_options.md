@@ -1,7 +1,7 @@
 # Large exports, grouped writes and async admission
 
-::: tip Development branch only
-These additions are absent from the 1.8.0rc2 package on PyPI. To try them, run `python -m pip install .` from a checkout of the development branch in a fresh environment. Work on a copy of your data. [RC2 upgrade guide](./rc2.md)
+::: tip 1.8.0rc3 · unpublished release candidate
+Use the [RC2 to RC3 upgrade guide](./rc3.md) to install from source and try restoring a database with pooled SQL reads.
 :::
 
 | Task | Option | When to use it |
@@ -14,7 +14,7 @@ These additions are absent from the 1.8.0rc2 package on PyPI. To try them, run `
 
 ## Resume in key order
 
-The keyword-only `after_key` defaults to `None`, which starts at the beginning. A string resumes strictly after that key in SQLite key order. You can resume even if someone has deleted the boundary key. Passing `""` skips the empty key. Use fixed-width numeric suffixes for numeric ordering.
+The keyword-only `after_key` defaults to `None`, which starts at the beginning. A string resumes strictly after that key using the SQLite column’s collation. You can resume even if someone has deleted the boundary key. Passing `""` skips the empty key. Use fixed-width numeric suffixes for numeric ordering.
 
 ```python
 from nanasqlite import NanaSQLite
@@ -30,7 +30,7 @@ with NanaSQLite(":memory:") as db:
 
 In async code, use `async for` with `aiter_items` or `aiter_values`. The aliases `iter_items` and `iter_values` return the same async iterators. Omit `await` on the iterator. For keys alone, `iter_keys` and `aiter_keys` skip value decoding.
 
-- `batch_size` defaults to 1,000 entries per page. Value scans decode the page and apply `after_read` without populating the cache. Reduce the page size for larger values.
+- `batch_size` is a positive integer below `2**63` and defaults to 1,000 entries per page. Value scans decode the page and apply `after_read` without populating the cache. Reduce the page size for larger values.
 - V2 flushes before iteration and stops on unresolved failures. Writes can appear between pages. New keys inserted before the last boundary can be missed.
 - For a consistent export, scan a verified backup. If the output and the checkpoint commit separately, make the destination tolerate repeated delivery.
 
@@ -93,7 +93,7 @@ async def main():
 asyncio.run(main())
 ```
 
-`max_pending_operations` bounds the total number of queued and running executor jobs. With a positive limit, choose `admission_timeout=None` to wait for capacity, a positive finite number of seconds to bound the wait, or `0` to raise `asyncio.TimeoutError` immediately if no slot is free. This deadline also applies when waiting for earlier jobs before starting a transaction or restoring a database. SQL execution time is independent of this setting.
+`max_pending_operations` bounds the total number of queued and running executor jobs. With a positive limit, choose `admission_timeout=None` to wait for capacity, a positive finite number of seconds to bound the wait, or `0` to raise `asyncio.TimeoutError` immediately if no slot is free. This deadline also applies when waiting for earlier jobs before starting a transaction or restoring a database. SQL execution time is independent of this setting. Specifying a timeout without a limit raises `ValueError`.
 
 Call `get_admission_stats()` on the owning event loop without `await`. It returns a dictionary with current values and cumulative counters shared by the parent and its children.
 
@@ -104,4 +104,4 @@ Call `get_admission_stats()` on the owning event loop without `await`. It return
 | `admitted` / `timed_out` | Total jobs submitted and slot timeouts, including immediate refusals. Waiting for earlier jobs before transaction start or restore is excluded from `timed_out`. |
 | `cancelled_waiting` / `cancelled_active` | Cumulative caller cancellations while waiting for a slot and after submission |
 
-The unit is one executor job. Separate jobs for transactions and restore each count. Initialization, close and cache-only reads are excluded. A job can complete after caller cancellation and holds its slot until it finishes. Check the outcome before retrying. Bound the application backlog and V2 write-back buffer separately.
+Counters track individual executor jobs. Separate jobs for transactions and restore each count. Initialization, close and cache-only reads are excluded. A job can complete after caller cancellation and holds its slot until it finishes. Check the outcome before retrying. Bound the application backlog and V2 write-back buffer separately.

@@ -179,7 +179,7 @@ db["key2"] = "value2"  # Auto commit
 db["key3"] = "value3"  # Auto commit
 ```
 
-In 1.8.0rc2 [snapshot reads](../../site/en/snapshot_reads.md) manage their own short read transaction. Finish any existing transaction on the same connection before calling either method.
+In RC2 and RC3, [snapshot reads](../../site/en/snapshot_reads.md) manage their own short read transaction. Finish any existing transaction on the same connection before calling either method.
 
 ### Transaction Mode
 
@@ -318,11 +318,11 @@ print(f"Speed improvement: {elapsed_without / elapsed_with:.1f}x")
 
 ### Combined with Batch Operations
 
-**[Development branch](../../site/en/scale_options.md)**. In V1, `batch_update`, `batch_update_partial` and `batch_delete` on the same connection can join `db.transaction()`. Each batch uses an internal savepoint. The outer transaction commits the changes. Nested `transaction()` blocks remain unsupported. Check partial rejections and let an exception leave the block to roll back all changes.
+With immediate V1 writes in [1.8.0rc3](../../site/en/scale_options.md), `batch_update`, `batch_update_partial` and `batch_delete` on the same connection can join `db.transaction()`. Each batch uses an internal savepoint. The outer transaction commits the changes. Nested `transaction()` blocks remain unsupported. Check partial rejections and let an exception leave the block to roll back all changes.
 
 Stop if SQLite rolls back the entire transaction, for example through a trigger using `RAISE(ROLLBACK)`. Let the exception leave the block. For a manually started transaction, call `rollback()` on the opening instance. External hook effects cannot be undone. V2 write-back remains separate.
 
-**Published 1.8.0rc2**. Call V1 batches outside explicit transactions. To group changes across tables in RC2, use individual assignments or deletions inside a single transaction. In both versions standalone batch calls commit independently.
+On **1.8.0rc2**, call V1 batches outside explicit transactions. To group changes across tables in RC2, use individual assignments or deletions inside a single transaction. In both versions standalone batch calls commit independently.
 
 ```python
 from nanasqlite import NanaSQLite
@@ -507,7 +507,7 @@ asyncio.run(main())
 
 ### Concurrency Pitfalls
 
-In 1.8.0rc2, one task owns an explicit transaction across its parent, child and nested tables. Finish it on the instance that opened it. Child `increment` and `patch` participate in that transaction. If it rolls back, all related caches are invalidated. Direct SQL `BEGIN` and raw sync handles do not provide this task ownership.
+As of 1.8.0rc2, one task owns an explicit transaction across its parent, child and nested tables. Finish it on the instance that opened it. Child `increment` and `patch` participate in that transaction. If it rolls back, all related caches are invalidated. Direct SQL `BEGIN` and raw sync handles do not provide this task ownership.
 
 Await each operation directly. A second task, including a child of `gather`, receives `NanaSQLiteTransactionError` even on a cache hit. Use separate connections for independent tasks. Inside the transaction, SQL reads see the owner's pending writes on the main connection even with `read_pool_size` set.
 
