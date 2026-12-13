@@ -14,6 +14,8 @@
 
 ## English
 
+**Development branch · unreleased.** [Large exports, grouped writes and async admission](docs/site/en/scale_options.md) covers resuming `iter_items` with `after_key`, `iter_values`, `temp_store`, V1 batches in parent/child transactions, `admission_timeout=0` and `get_admission_stats()`. The published RC2 package predates these additions.
+
 ### What changed since 1.7.1
 
 **1.8.0rc2 is a release candidate dated 2026-12-13.** Review the [RC2 upgrade guide](docs/site/en/rc2.md) before changing versions.
@@ -322,6 +324,8 @@ db.sql_insert("users", {"name": "Alice", "age": 25})
 ---
 
 ## 日本語
+
+**開発版限定・未リリース**　[大量データの処理と非同期の受付制御](docs/site/scale_options.md)で、`iter_items` の `after_key` による再開、`iter_values`、`temp_store`、V1 の親子取引でのバッチ、`admission_timeout=0` と `get_admission_stats()` を紹介します。公開済み RC2 には含まれていません。
 
 ### 1.7.1 からの変更点
 

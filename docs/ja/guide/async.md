@@ -205,6 +205,8 @@ async with AsyncNanaSQLite("mydata.db") as db:
 
 `max_workers`（既定 5）はワーカースレッドの上限です。一つの接続への書き込みは順に進みます。ワーカーを増やす前に、`max_pending_operations` で実行中・投入済みの仕事を制限し、アプリ側でも待機列の長さを制限してください。読み書き別に受付から完了までの p95・p99、拒否数、処理量を比較します。多数のキーを一度に取得できる場合は `abatch_get` や `abatch_get_snapshot` も候補です。
 
+[開発版の受付制御](../../site/scale_options.md)では、上限を設定して `admission_timeout=0` を指定すると、枠が埋まっている場合に直ちに `asyncio.TimeoutError` が発生します。`db.get_admission_stats()` は `await` なしで親子共通の待機数・実行状況・拒否数を確認できます。キャッシュだけで完了する取得は数えません。RC2 で期限を指定する場合は正の秒数を使います。
+
 #### 読み取り専用接続プールを使う
 
 ファイル DB で複数の SQL 読み取りが重なる場合に `read_pool_size` を試してください。既定の 0 は主接続だけを使います。親の `query`、`query_with_pagination`、`fetch_one`、`fetch_all` は明示的な取引の外でプールを使えます。`aget` はキャッシュまたは主接続を使います。子テーブルと明示的な取引内の SQL も主接続です。プールを有効にすると各接続にキャッシュが必要です。

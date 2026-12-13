@@ -202,6 +202,8 @@ async with AsyncNanaSQLite("mydata.db") as db:
 
 `max_workers` (default 5) caps worker threads. Writes on a single connection run in sequence. Try `max_pending_operations` to bound submitted and running jobs and cap the queue in the application as well. Compare throughput, rejected requests and end-to-end p95 and p99 separately for reads and writes. For multiple keys, consider `abatch_get` or `abatch_get_snapshot`.
 
+On the [development branch](../../site/en/scale_options.md), set a limit and `admission_timeout=0` to raise `asyncio.TimeoutError` immediately when full. Call `db.get_admission_stats()` without `await` for shared pending, submitted and timeout counts. Cache-only reads are excluded. On RC2, use a positive number of seconds for a finite timeout.
+
 #### Use a read-only connection pool
 
 Try `read_pool_size` for overlapping SQL reads from a database file. The default 0 uses only the main connection. The parent's `query`, `query_with_pagination`, `fetch_one` and `fetch_all` can use the pool outside explicit transactions. `aget` uses the cache or main connection. Child tables and reads inside explicit transactions use the main connection. Each pool connection has a separate page cache.

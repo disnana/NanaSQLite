@@ -32,25 +32,27 @@ def __init__(
     v2_config: V2Config | None = None,
     *,
     json_backend: Literal["auto", "json", "orjson"] = "auto",
+    temp_store: Literal["default", "file", "memory"] | None = None,
     **kwargs: Any,
 ) -> None
 ```
 
 AsyncNanaSQLiteインターフェースを初期化します。
 
-`json_backend` はキーワード専用です。`ttl_scope` や `cache_strategy` などのキャッシュ設定は `**kwargs` で受け取ります。
+`json_backend` と `temp_store` はキーワード専用です。`ttl_scope` や `cache_strategy` などのキャッシュ設定は `**kwargs` で受け取ります。
 
 **パラメータ:**
 
 - `db_path` (str): SQLiteデータベースファイルのパス。
 - `table` (str, 任意): ストレージに使用するテーブル名。デフォルトは `"data"`。
 - `json_backend`（キーワード専用、1.8.0rc2）— 既定の `"auto"` は `orjson` をインポートできればそれを使い、なければ標準の `json` を使います。`"json"` と `"orjson"` を明示できます。
+- [開発版の `temp_store`](../../site/scale_options.md) は `"default"`（SQLite のビルド時の既定）、`"file"`、`"memory"` を指定できます。既定の `None` は主接続で `optimize=True` なら MEMORY、`False` なら設定を変更しません。 非同期の読取プールでは `None` の場合に常に MEMORY、明示時には主接続と同じ値を使います。 復元時も新しい接続に適用します。未知の値は `NanaSQLiteValidationError` になります。
 - `cache_strategy` は `"unbounded"`（既定）、`"lru"`、`"ttl"` から選びます。`cache_size` はキャッシュの件数、`cache_ttl` は TTL の秒数です。
 - `ttl_scope` は `cache_strategy="ttl", cache_ttl=60` などで使います。`"cache"` はキャッシュだけを失効させます。`"database"` は期限切れを検出した時に保存行が変わっていないかを確認し、削除を試みます。欠損の記録、容量による追い出し、キャッシュのクリアでは保存行を削除しません。
 - `ttl_scope=None`（既定）は従来の `cache_persistence_ttl` に従います。`False`（既定）は `"cache"`、`True` は `"database"` と同じです。両指定の矛盾、未知の値、TTL 以外での明示指定は `NanaSQLiteValidationError` になります。
 - 期限はメモリ上にのみ存在します。再起動や別接続の更新によって削除を見送る場合があります。SQLite に変更が記録されない同一内容の再保存は検出できないことがあります。期限を厳守するには SQL 表に期限を保存し、取得・削除の両方で照合してください。
 - `max_workers` (int, 任意): スレッドプールの最大スレッド数。デフォルトは `5`。
-- `max_pending_operations` に正の整数を指定すると、親子が共有する受付済みの実行待ち・実行中の件数を制限します。`admission_timeout` はその受付と取引開始前の待機期限（秒）です。指定には `max_pending_operations` が必要です。処理自体の制限時間は設定しません。
+- `max_pending_operations` に正の整数を指定すると、親子で共有する受付済みの実行待ち・実行中の件数を制限します。`admission_timeout` は受付や取引開始前、開発版では復元前の先行処理待ちにも使う秒数です。既定の `None` は無期限、正の有限値は待機上限です。開発版では `0` で空きがなければ即座に `asyncio.TimeoutError` になります。SQL 実行時間の上限は設定しません。
 - `read_pool_size` (int, 任意): 専用の読み取り専用接続プールのサイズ。デフォルトは `0`（無効）。 ファイル DB の SQL 読み取り用です。`aget` は主接続またはキャッシュを使います。メモリ DB では 0 を指定します。
   - `aget` とスナップショット読み取りは主接続を使います。明示トランザクション中は `fetch_one` / `fetch_all` / `query` 系も主接続を使い、同じ取引の未確定値を読み取れます。
 - `lock_timeout` (float | None, 任意): 内部ロック取得の最大待機秒数。指定時間内にロックを取得できない場合は `NanaSQLiteLockError` を送出します。`None`（デフォルト）は無制限待機。サブテーブルは親の設定を継承します。
@@ -301,12 +303,36 @@ async for key in db.iter_keys(batch_size=250, after_key="job:01"):
 ### `aiter_items`
 
 ```python
-async def aiter_items(self, batch_size: int = 1000) -> AsyncIterator[tuple[str, Any]]
+async def aiter_items(self, batch_size: int = 1000, *, after_key: str | None = None) -> AsyncIterator[tuple[str, Any]]
 ```
 
 キーと値をキー昇順でページごとに読み取ります。値を復号し、`after_read` を適用します。キャッシュには登録しません。
 
 V2 では開始時に書き戻し、未解決の失敗が残ると `NanaSQLiteDatabaseError` になります。ページ間で更新が見えるため、時点を固定した出力には検証済みのバックアップを使います。
+
+開発版では `after_key` に最後に処理したキーを渡すと、その次から再開できます。既定の `None` は先頭です。 `iter_items` も同じ非同期イテレーターを返します。`await` を付けずに `async for` で使います。
+
+### `aiter_values`
+
+```python
+async def aiter_values(self, batch_size: int = 1000, *, after_key: str | None = None) -> AsyncIterator[Any]
+```
+
+[開発版限定](../../site/scale_options.md)。ページ単位で読み込み、復号と `after_read` を適用した値をキー昇順で一つずつ返します。重複も保持します。キャッシュに追加しません。`after_key` は境界のキーを含みません。再開位置を記録するときは `aiter_items` を使います。V2 では開始時に書き戻します。ページの間に変更が見える場合があります。 `iter_values` も同じ非同期イテレーターを返します。`await` を付けずに `async for` で使います。
+
+### `get_admission_stats`
+
+```python
+def get_admission_stats(self) -> dict[str, int | float | None]
+```
+
+[開発版限定](../../site/scale_options.md)。親子で共有する実行枠の統計を、所有イベントループから `await` なしで取得します。戻り値は辞書のコピーです。
+
+- `max_pending_operations` と `admission_timeout` は設定値、`waiting` は枠待ち、`active` は投入済みで未完了の現在数です。
+- `admitted` は投入累計、`timed_out` は受付枠の期限切れ累計です。即時拒否を含み、取引開始・復元前の先行処理待ちは除きます。
+- `cancelled_waiting` と `cancelled_active` は受付待ち中・投入後の呼び出し元のキャンセル累計です。投入後は処理が続く場合があります。
+
+取引や復元を含め、ワーカーに渡す仕事を一つずつ数えます。初期化、終了、キャッシュだけの読み取りは除きます。
 
 ### `get_cache_stats`
 
@@ -328,7 +354,7 @@ async def get_cache_stats(self) -> dict[str, Any]
 async def batch_update(self, mapping: dict[str, Any]) -> None
 ```
 
-全件の検証と変換に成功してから、V1 では専用の 1 トランザクションで保存します。明示トランザクションの外で呼びます。V2 と `memory_first` では一括で書き戻しを受け付けますが、ディスクへの保存は複数回のコミットに分かれたり、失敗したりすることがあります。`await db.flush(wait=True, check_errors=True)` で結果を確認します。
+全件を検証・変換した後、V1 では一つの取引で保存します。[開発版](../../site/scale_options.md)では `transaction()` 内でセーブポイントを使い、親子の変更を外側の取引で確定できます。RC2 では明示取引の外で呼びます。V2 と `memory_first` では一括で書き戻しを受け付けますが、ディスクへの保存は複数回のコミットに分かれたり、失敗したりすることがあります。`await db.flush(wait=True, check_errors=True)` で結果を確認します。
 
 非同期版は `abatch_update` でも呼び出せます。
 
@@ -340,7 +366,9 @@ async def batch_update_partial(self, mapping: dict[str, Any]) -> dict[str, str]
 
 検証やシリアライズに失敗したキーを除外し、受け付けた分を一括処理します。拒否したキーと理由の辞書を返します。V2 の書き戻し結果は別途 `flush` で確認します。
 
-V1 では明示トランザクションの外で使います。TTL なしで組み込みの `UniqueHook("email", use_index=True)` だけを使う場合、新規の文字列キーに文字列の `email` を含む辞書を複数登録すると、既存値を一度集計して重複検査に再利用できます。先に受け付けた値が優先されます。既存キーの更新や型が混在する場合は通常の検査を使います。別接続も含めて一意性を保証するには SQL の `UNIQUE` 制約を使います。
+[開発版の V1](../../site/scale_options.md) では `transaction()` 内でも採用分をセーブポイントで処理します。拒否だけでは外側の取引は取り消されません。RC2 では明示取引の外で呼びます。
+
+TTL なしで組み込みの `UniqueHook("email", use_index=True)` だけを使う場合、新規の文字列キーに文字列の `email` を含む辞書を複数登録すると、既存値を一度集計して重複検査に再利用できます。先に受け付けた値が優先されます。既存キーの更新や型が混在する場合は通常の検査を使います。別接続も含めて一意性を保証するには SQL の `UNIQUE` 制約を使います。
 
 非同期版は `abatch_update_partial` でも呼び出せます。
 
@@ -360,7 +388,7 @@ V2 の書き戻しを要求します。終了前に `wait=True, check_errors=Tru
 async def batch_delete(self, keys: list[str]) -> None
 ```
 
-V1 では専用のトランザクションで削除し、コミット成功後にキャッシュへ反映します。明示トランザクションの外で呼びます。V2 では削除の書き戻しを予約します。
+V1 の単独呼び出しでは確定後にキャッシュへ反映します。[開発版](../../site/scale_options.md)では `transaction()` 内でセーブポイントを使い、外側の取引で確定します。RC2 では明示取引の外で呼びます。V2 では削除の書き戻しを予約します。
 
 非同期版は `abatch_delete` でも呼び出せます。
 

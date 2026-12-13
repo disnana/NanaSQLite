@@ -8,6 +8,14 @@
 
 ### 未リリース
 
+[大量データの処理と非同期の受付制御](docs/site/scale_options.md)に用途別の選び方とコード例を掲載しました。
+
+- `iter_items` / `aiter_items` にキーワード専用の `after_key` を追加しました。値だけをキー順で処理する `iter_values` / `aiter_values` も同じ境界から再開できます。ページ間には別の変更が見える場合があります。
+- `temp_store` に `"default"`・`"file"`・`"memory"` を指定すると、主接続と非同期読取プールの各接続を開くときに適用します。既定の `None` は従来の設定を維持します。
+- V1 の明示取引内で `batch_update`・`batch_delete`・`batch_update_partial` がセーブポイントを使い、親子をまとめて確定できます。取引全体を取り消す SQLite エラーが発生した場合はロールバックの後始末が必要です。V2 の書き戻し単位は変わりません。
+- 非同期の受付上限を指定すると `admission_timeout=0` で満杯時に即座に拒否できます。`get_admission_stats()` は親子で共有する受付状況とキャンセル数を `await` なしで返します。
+- Python 3.9 で受付枠の受け渡しとキャンセルが重なると、待機中に取り消した仕事を投入したり、空いた枠を失ったりする問題を修正しました。投入後のキャンセルでは書き込みが完了する場合があります。再試行の前に保存結果を確認してください。
+
 - 非同期の親で `arestore` するとき、受付済みの仕事を待ち、読み取りプールを閉じてから復元し、開き直します。復元前の行が `query`・`fetch_all` などに残る問題を修正しました。修正前の回避手順は[非同期ガイド](docs/site/async_guide.md)にあります。
 - `:memory:` や空の一時パスと読み取りプールを組み合わせた場合、作成時に `ValueError` を返します。`read_pool_size=0` を使ってください。KV 読み取りと SQL 読み取りの使い分け、バッチの確定単位を補足しました。
 
@@ -1429,6 +1437,14 @@
 ## English
 
 ### Unreleased
+
+See [Large exports, grouped writes and async admission](docs/site/en/scale_options.md) for examples and trade-offs.
+
+- Added keyword-only `after_key` to `iter_items` and `aiter_items`. New `iter_values` and `aiter_values` scan values in key order using the same exclusive boundary. Later pages may see intervening writes.
+- Set `temp_store` to `"default"`, `"file"` or `"memory"` when opening main and pooled connections. The default `None` preserves prior behavior.
+- In an explicit V1 transaction, `batch_update`, `batch_delete` and `batch_update_partial` now use savepoints. A parent and its children can commit changes together. SQLite errors that abort the entire transaction require rollback cleanup. V2 write-back boundaries are unchanged.
+- Set `admission_timeout=0` with an async admission limit to reject work immediately when full. Call `get_admission_stats()` without `await` for admission and cancellation counters shared across parent and children.
+- Fixed a Python 3.9 race when a slot became available as a waiting caller was cancelled. The client could submit the cancelled job or lose the available slot. A write can still finish after cancellation once submitted. Check the result before retrying.
 
 - Parent `arestore` now drains admitted work, closes the SQL read pool before replacing the file and reopens the readers. This fixes stale rows returned by `query`, `fetch_all` and other pooled reads after restore. See the [async guide](docs/site/en/async_guide.md) for the RC2 workaround.
 - Using a read pool with `:memory:` or an empty temporary path now raises `ValueError` at construction. Use `read_pool_size=0`. Clarified KV and SQL read routing and batch transaction boundaries.

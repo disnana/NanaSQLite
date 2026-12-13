@@ -318,7 +318,11 @@ print(f"Speed improvement: {elapsed_without / elapsed_with:.1f}x")
 
 ### Combined with Batch Operations
 
-In V1, `batch_update`, `batch_update_partial` and `batch_delete` each start a transaction. Call them outside `db.transaction()`. If changes to multiple tables must commit together, use individual assignments or deletions in a single explicit transaction. Splitting input into separate batch calls limits memory but leaves earlier batches committed if a later call fails.
+**[Development branch](../../site/en/scale_options.md)**. In V1, `batch_update`, `batch_update_partial` and `batch_delete` on the same connection can join `db.transaction()`. Each batch uses an internal savepoint. The outer transaction commits the changes. Nested `transaction()` blocks remain unsupported. Check partial rejections and let an exception leave the block to roll back all changes.
+
+Stop if SQLite rolls back the entire transaction, for example through a trigger using `RAISE(ROLLBACK)`. Let the exception leave the block. For a manually started transaction, call `rollback()` on the opening instance. External hook effects cannot be undone. V2 write-back remains separate.
+
+**Published 1.8.0rc2**. Call V1 batches outside explicit transactions. To group changes across tables in RC2, use individual assignments or deletions inside a single transaction. In both versions standalone batch calls commit independently.
 
 ```python
 from nanasqlite import NanaSQLite

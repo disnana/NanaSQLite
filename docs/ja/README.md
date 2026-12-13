@@ -12,6 +12,7 @@ dict風インターフェースでSQLite永続化を実現するライブラリ�
   - [バリデーション](guide/validation.md)
   - [非同期サポート](guide/async.md)
   - [トランザクション](guide/transactions.md)
+  - [大量データと受付制御（開発版）](../site/scale_options.md)
   - [スナップショット読み取り](../site/snapshot_reads.md)
   - [JSON バックエンドの選択](../site/json_compatibility.md)
   - [エラーハンドリング](guide/error_handling.md)

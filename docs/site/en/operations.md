@@ -57,11 +57,15 @@ async def save():
 
 The optional limit covers running plus queued executor jobs and is shared by table children. Cache-only reads do not need a slot. The default `None` preserves unbounded admission. A positive `admission_timeout` raises `asyncio.TimeoutError` before submission; `None` waits for capacity. It does not limit SQL execution time.
 
+On the [development branch](./scale_options.md), `admission_timeout=0` rejects immediately when no slot is available. Call `db.get_admission_stats()` for current waiters and cumulative slot timeouts.
+
 Cancellation after submission does not undo a write or free capacity until the actual worker completes. Check the outcome before retrying a cancelled write. Closing rejects new work and drains accepted work even with the default unbounded admission. Cancellation of the caller awaiting `close()` does not cancel cleanup; await `close()` again to observe completion. Lazy initialization is also shielded and drained. If an open transaction prevents closing, roll it back or commit it before retrying `close()`.
 
 This does not bound user-created waiting coroutines or the separate v2 write-back buffer. Process application input in bounded batches too.
 
 ## Stream persisted pairs
+
+On the [development branch](./scale_options.md), resume key-value exports with `after_key` or use `iter_values` and `aiter_values` for values alone. Choose temporary SQL storage with `temp_store`.
 
 `db.iter_items(batch_size=256)` and `db.aiter_items(batch_size=256)` yield key/value pairs in key order with bounded keyset pages. Decryption and read hooks are applied without populating the cache. No cursor or connection lock survives a yield. Memory also depends on individual value sizes.
 

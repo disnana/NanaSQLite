@@ -12,6 +12,7 @@ A dict-like SQLite wrapper with instant persistence and intelligent caching.
   - [Validation](guide/validation.md)
   - [Async Support](guide/async.md)
   - [Transactions](guide/transactions.md)
+  - [Scaling options (development)](../site/en/scale_options.md)
   - [Snapshot reads](../site/en/snapshot_reads.md)
   - [Choosing a JSON backend](../site/en/json_compatibility.md)
   - [Error Handling](guide/error_handling.md)
