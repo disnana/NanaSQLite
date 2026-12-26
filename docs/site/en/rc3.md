@@ -7,6 +7,8 @@ python -m pip install .
 python -c "import nanasqlite; print(nanasqlite.__version__)"
 ```
 
+The installation above requires APSW. If `orjson` is already installed, the default `json_backend="auto"` continues to select it. Check your installed version against the advisories and set `json_backend="json"` to use Python’s standard JSON library. [JSON backends and dependencies](./json_compatibility.md)
+
 ## Changes since RC2
 
 | Task | RC2 | RC3 |

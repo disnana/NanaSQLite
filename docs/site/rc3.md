@@ -7,6 +7,8 @@ python -m pip install .
 python -c "import nanasqlite; print(nanasqlite.__version__)"
 ```
 
+上のコマンドで入る実行時の必須依存は APSW です。既存環境で `orjson` が導入済みなら、既定の `json_backend="auto"` で引き続き選ばれます。利用中の版と勧告を照合し、標準ライブラリの JSON を使う場合は `json_backend="json"` を指定してください。[JSON バックエンドと依存関係](./json_compatibility.md)
+
 ## RC2 からの変更点
 
 | 目的 | RC2 | RC3 |
