@@ -53,7 +53,7 @@ NanaSQLiteはデフォルトで `optimize=True` 設定時に **WALモード** �
 ### 3. TTLキャッシュ (`CacheType.TTL`)
 **v1.3.1で導入**。データの有効期限を設定し、古いデータを自動的に無効化します。`cache_persistence_ttl=True` でDBからも自動削除可能です。
 
-### 1.8.0rc2 の部分取り込みと一意性検査
+### 1.8.0 の部分取り込みと一意性検査
 
 不正な行を除いて保存できるときは `batch_update_partial` で拒否されたキーと理由を取得できます。V1 の即時保存で組み込み `UniqueHook("email", use_index=True)` だけを使い、新規キーと一意フィールドが文字列の場合、操作ごとに保存値の集合を再利用します。独自フック、既存キーの更新、混在型は従来の検査を使います。追加の集合には異なる値の数に応じたメモリが必要です。
 
@@ -66,7 +66,7 @@ Linux x86_64、CPython 3.12.14、APSW 3.54.1.0、WAL/FULL、標準 JSON、LRU 16
 `[speed]` で `orjson`、`lru-dict`、`nanalib` が入ります。`CacheType.LRU` の指定時は `lru-dict` があればそれを使い、なければ `OrderedDict` を使います。キャッシュのヒット時とミス時を分けて測定してください。
 
 ```bash
-# 高速化用の依存関係付きリリース候補
+# RC1 のベンチマークを再現する場合
 python -m pip install "nanasqlite[speed]==1.8.0rc1"
 ```
 

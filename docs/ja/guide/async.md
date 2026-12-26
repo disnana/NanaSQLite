@@ -113,7 +113,7 @@ async with AsyncNanaSQLite("mydata.db") as db:
     )
 ```
 
-`asyncio.gather()` は独立したキーの読み取りに使います。1.8.0rc2 で関連するキーの読み取り時点を揃えるには `await db.abatch_get_snapshot(keys)`、存在だけを確認するには `await db.abatch_contains_snapshot(keys)` を使います。制約とキャンセル時の動作は[スナップショット読み取り](../../site/snapshot_reads.md)を参照してください。
+`asyncio.gather()` は独立したキーの読み取りに使います。関連するキーの読み取り時点を揃えるには `await db.abatch_get_snapshot(keys)`、存在だけを確認するには `await db.abatch_contains_snapshot(keys)` を使います。制約とキャンセル時の動作は[スナップショット読み取り](../../site/snapshot_reads.md)を参照してください。
 
 ## Webフレームワークでの使用
 
@@ -201,25 +201,47 @@ async with AsyncNanaSQLite("mydata.db") as db:
 
 ## パフォーマンスのヒント
 
-### 1. スレッドプールの最適化
+### 1. 同時に投げる仕事を制限する
 
-負荷に応じてmax_workersを調整：
+`max_workers`（既定 5）はワーカースレッドの上限です。一つの接続への書き込みは順に進みます。ワーカーを増やす前に、`max_pending_operations` で実行中・投入済みの仕事を制限し、アプリ側でも待機列の長さを制限してください。読み書き別に受付から完了までの p95・p99、拒否数、処理量を比較します。多数のキーを一度に取得できる場合は `abatch_get` や `abatch_get_snapshot` も候補です。
+
+[1.8.0 の受付制御](../../site/scale_options.md)では、上限を設定して `admission_timeout=0` を指定すると、枠が埋まっている場合に直ちに `asyncio.TimeoutError` が発生します。`db.get_admission_stats()` は `await` なしで親子共通の待機数・実行状況・拒否数を確認できます。キャッシュだけで完了する取得は数えません。RC2 で期限を指定する場合は正の秒数を使います。
+
+#### 読み取り専用接続プールを使う
+
+ファイル DB で複数の SQL 読み取りが重なる場合に `read_pool_size` を試してください。既定の 0 は主接続だけを使います。親の `query`、`query_with_pagination`、`fetch_one`、`fetch_all` は明示的な取引の外でプールを使えます。`aget` はキャッシュまたは主接続を使います。子テーブルと明示的な取引内の SQL も主接続です。プールを有効にすると各接続にキャッシュが必要です。
 
 ```python
-# 低負荷アプリケーション（デフォルト）
-async with AsyncNanaSQLite("mydata.db") as db:
-    pass
+import asyncio
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from nanasqlite import AsyncNanaSQLite
 
-# 高負荷アプリケーション（並行接続が多い）
-async with AsyncNanaSQLite("mydata.db", max_workers=20) as db:
-    # 100個の並行操作を効率的に処理
-    results = await asyncio.gather(*[db.aget(f"key_{i}") for i in range(100)])
+
+async def main():
+    with TemporaryDirectory() as tmp:
+        path = str(Path(tmp) / "orders.db")
+        async with AsyncNanaSQLite(
+            path, max_workers=5, read_pool_size=2, max_pending_operations=8
+        ) as db:
+            await db.abatch_update({"order-1": 10, "order-2": 20})
+            results = await asyncio.gather(*(
+                db.query(columns=["key"], where="key = ?", parameters=(key,))
+                for key in ("order-1", "order-2")
+            ))
+            assert results == [[{"key": "order-1"}], [{"key": "order-2"}]]
+
+
+asyncio.run(main())
 ```
 
-**推奨設定:**
-- **開発環境**: max_workers=5（デフォルト）
-- **本番環境（中規模）**: max_workers=10-15
-- **本番環境（大規模）**: max_workers=20-50
+#### 復元とメモリ DB
+
+- `:memory:`、`file::memory:…`、空パス `""` では `read_pool_size=0` を使います。正の値を指定すると RC2 では別の空の DB を読む場合があります。1.8.0 では作成時に `ValueError` が発生します。
+- **1.8.0rc2 を利用中の場合**は、プール経由で復元前の行が見える場合があります。全クライアントを閉じてからプールなしの専用接続で復元し、それも閉じて、利用側を開き直してください。
+- **1.8.0** では取引を終えて他のクライアントを閉じ、親の `await db.arestore(path)` を使います。`db.sync_db.restore(...)` は非同期プールを管理できません。親子の受付済み処理が終わってから読取接続を閉じ、復元後に作り直します。復元中の新しい操作は `NanaSQLiteTransactionError` になります。
+- 復元前に走査を終了してください。すでに取得したページは復元後も手元に残ります。復元後はイテレーターを作り直します。バックアップにない子テーブルの旧ハンドルは閉じ、必要な場合だけ `table()` で新しく作成してください。
+- ワーカーへ渡す前に `admission_timeout` が切れると復元は始まりません。渡した後のキャンセルでは完了を待ち、データを確認してから再試行してください。プールの再作成に失敗した場合は閉じて開き直します。
 
 ### 2. バッチ操作を使用
 

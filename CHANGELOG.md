@@ -6,6 +6,27 @@
 
 ## 日本語
 
+### [1.8.0] - 2026-12-26
+
+**正式版です。** 1.7.1 や 1.8.0rc2 からの更新前にバックアップし、コピーで読み書きと復元を確認してください。[1.8.0 への移行ガイド](docs/site/upgrade_1_8.md)と[大量データの処理・非同期受付制御](docs/site/scale_options.md)をご覧ください。
+
+#### 走査・一時領域・バッチ
+
+- `iter_items` / `aiter_items` にキーワード専用の `after_key` を追加しました。値だけをキー順で処理する `iter_values` / `aiter_values` も同じ境界から再開できます。ページ間には別の変更が見える場合があります。
+- `temp_store` に `"default"`・`"file"`・`"memory"` を指定すると、主接続と非同期読取プールの各接続を開くときに適用します。既定の `None` は従来の設定を維持します。
+- V1 の明示取引内で `batch_update`・`batch_delete`・`batch_update_partial` がセーブポイントを使い、親子をまとめて確定できます。セーブポイントから復帰できないエラーが発生した場合は取引をロールバックしてください。データベース TTL を使う場合もロールバックで復帰できます。V2 の書き戻し単位は変わりません。
+
+#### 非同期の受付制御と復元
+
+- 非同期の受付上限を指定すると `admission_timeout=0` で満杯時に即座に拒否できます。`get_admission_stats()` は親子で共有する受付状況とキャンセル数を `await` なしで返します。
+- Python 3.9 で受付枠の受け渡しとキャンセルが重なると、待機中に取り消した仕事を投入したり、空いた枠を失ったりする問題を修正しました。投入後のキャンセルでは書き込みが完了する場合があります。再試行の前に保存結果を確認してください。
+- 非同期の親で `arestore` するとき、受付済みの仕事を待ち、読み取りプールを閉じてから復元し、開き直します。復元前の行が `query`・`fetch_all` などに残る問題を修正しました。復元の投入後はキャンセルしても完了する場合があります。プールの再作成に失敗したときは、クライアントを閉じて開き直してください。RC2 の回避手順は[非同期ガイド](docs/site/async_guide.md)にあります。
+- `:memory:` や空の一時パスと読み取りプールを組み合わせた場合、作成時に `ValueError` を返します。`read_pool_size=0` を使ってください。KV 読み取りと SQL 読み取りの使い分け、バッチの確定単位を補足しました。
+
+#### 依存関係とセキュリティ勧告
+
+- `[speed]`・`[dev]`・`[all]` はオプション依存 `orjson` 3.13.0 を含みます。この版を対象とする既知の OSV 勧告は [PYSEC-2026-4403](https://osv.dev/vulnerability/PYSEC-2026-4403)、[PYSEC-2026-4404](https://osv.dev/vulnerability/PYSEC-2026-4404)、[PYSEC-2026-4405](https://osv.dev/vulnerability/PYSEC-2026-4405)、[PYSEC-2026-4406](https://osv.dev/vulnerability/PYSEC-2026-4406) です。信頼できない JSON を扱う場合は `json_backend="json"` を指定してください。標準 `json` では `datetime` などの変換を保存前に行う必要があります。詳しくは[JSON バックエンドの互換性](docs/site/json_compatibility.md)をご覧ください。
+
 ### [1.8.0rc2] - 2026-12-13
 
 **リリース候補**。安定版 1.7.1 や RC1 の DB はバックアップしてから、別環境で `python -m pip install "nanasqlite==1.8.0rc2"` を実行してください。[使い分けと移行例](docs/site/rc2.md)もご確認ください。
@@ -1422,6 +1443,27 @@
 
 
 ## English
+
+### [1.8.0] - 2026-12-26
+
+**Stable release.** Back up before upgrading from 1.7.1 or 1.8.0rc2, then check reads, writes and restore on a copy. See the [upgrade guide](docs/site/en/upgrade_1_8.md) and [large exports, grouped writes and async admission](docs/site/en/scale_options.md).
+
+#### Scans, temporary storage and batch writes
+
+- Added keyword-only `after_key` to `iter_items` and `aiter_items`. New `iter_values` and `aiter_values` scan values in key order using the same exclusive boundary. Later pages may see intervening writes.
+- Set `temp_store` to `"default"`, `"file"` or `"memory"` when opening main and pooled connections. The default `None` preserves prior behavior.
+- In an explicit V1 transaction, `batch_update`, `batch_delete` and `batch_update_partial` now use savepoints. A parent and its children can commit changes together. If SQLite cannot recover the batch through its savepoint, roll back the transaction to clear its state. This also works with database-scope TTL. V2 write-back boundaries are unchanged.
+
+#### Async admission and restore
+
+- Set `admission_timeout=0` with an async admission limit to reject work immediately when full. Call `get_admission_stats()` without `await` for admission and cancellation counters shared across parent and children.
+- Fixed a Python 3.9 race when a slot became available as a waiting caller was cancelled. The client could submit the cancelled job or lose the available slot. A write can still finish after cancellation once submitted. Check the result before retrying.
+- Parent `arestore` now drains admitted work, closes the SQL read pool before replacing the file and reopens the readers. This fixes stale rows returned by `query`, `fetch_all` and other pooled reads after restore. Restore may complete after cancellation once submitted. If the pool cannot reopen, close and reopen the client. See the [async guide](docs/site/en/async_guide.md) for the RC2 workaround.
+- Using a read pool with `:memory:` or an empty temporary path now raises `ValueError` at construction. Use `read_pool_size=0`. Clarified KV and SQL read routing and batch transaction boundaries.
+
+#### Dependencies and security advisories
+
+- The optional `[speed]`, `[dev]` and `[all]` extras include `orjson` 3.13.0. Four known OSV advisories list this version as affected: [PYSEC-2026-4403](https://osv.dev/vulnerability/PYSEC-2026-4403), [PYSEC-2026-4404](https://osv.dev/vulnerability/PYSEC-2026-4404), [PYSEC-2026-4405](https://osv.dev/vulnerability/PYSEC-2026-4405) and [PYSEC-2026-4406](https://osv.dev/vulnerability/PYSEC-2026-4406). For untrusted JSON, select `json_backend="json"`. The standard backend requires converting values such as `datetime` before writing. See [JSON backend compatibility](docs/site/en/json_compatibility.md).
 
 ### [1.8.0rc2] - 2026-12-13
 

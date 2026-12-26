@@ -19,9 +19,28 @@
 
 :root {
   --vp-c-brand-1: #4f46e5;
-  --vp-c-brand-2: #6366f1;
+  --vp-c-brand-2: #5659df;
   --vp-c-brand-3: #3730a3;
   --vp-c-brand-soft: rgba(79, 70, 229, 0.1);
+}
+
+.dark {
+  --vp-c-brand-1: #bdb2ff;
+  --vp-c-brand-2: #d5ccff;
+  --vp-c-brand-3: #9d90f3;
+  --vp-c-brand-soft: rgb(189 178 255 / 0.14);
+
+  /* Brand text uses light shades, while buttons keep a dark fill for white labels. */
+  --vp-button-brand-bg: #3730a3;
+  --vp-button-brand-hover-bg: #5146d3;
+  --vp-button-brand-active-bg: #4f46e5;
+}
+
+.dark .vp-doc a:focus-visible,
+.dark .VPSidebarItem a:focus-visible,
+.dark .VPButton.brand:focus-visible {
+  outline: 2px solid var(--vp-c-brand-1);
+  outline-offset: 2px;
 }
 
 /* Glassmorphism effects */

@@ -96,6 +96,18 @@ def _resolve_json_backend(name: str) -> Literal["json", "orjson"]:
     return "orjson" if name == "orjson" or (name == "auto" and HAS_ORJSON) else "json"
 
 
+_TEMP_STORE_PRAGMAS = {
+    "default": "PRAGMA temp_store = DEFAULT",
+    "file": "PRAGMA temp_store = FILE",
+    "memory": "PRAGMA temp_store = MEMORY",
+}
+
+
+def _validate_temp_store(name: str | None) -> None:
+    if name is not None and (not isinstance(name, str) or name not in _TEMP_STORE_PRAGMAS):
+        raise NanaSQLiteValidationError("temp_store must be None, 'default', 'file' or 'memory'")
+
+
 def _resolve_ttl_scope(strategy: CacheType | str, scope: str | None, persistence: bool | None) -> bool:
     if scope is None:
         return bool(persistence)
@@ -370,6 +382,8 @@ class _ConnectionState:
 
     def __init__(self) -> None:
         self.owner: NanaSQLite | None = None
+        self.rollback_only = False
+        self.batch_depth = 0
         self.tables: weakref.WeakSet[NanaSQLite] = weakref.WeakSet()
 
 
@@ -401,7 +415,7 @@ def _coherent_cache(method):
     if method.__name__ == "__getitem__":
         @wraps(method)
         def read(self, key):
-            if self._is_closed or self._parent_closed:
+            if self._is_closed or self._parent_closed or self._connection_state.rollback_only:
                 self._check_connection()
             if self._cache_consistency == "auto":
                 with self._acquire_lock():
@@ -484,6 +498,7 @@ class NanaSQLite(MutableMapping):
         v2_config: V2Config | None = None,
         *,
         json_backend: Literal["auto", "json", "orjson"] = "auto",
+        temp_store: Literal["default", "file", "memory"] | None = None,
         ttl_scope: Literal["cache", "database"] | None = None,
         **kwargs: Any,
     ):
@@ -498,6 +513,9 @@ class NanaSQLite(MutableMapping):
             bulk_load: Trueの場合、初期化時に全データをメモリに読み込む
             optimize: Trueの場合、WALモードなど高速化設定を適用
             cache_size_mb: SQLiteキャッシュサイズ（MB）、デフォルト64MB
+            temp_store: SQLite temporary storage preference ("default", "file" or "memory").
+                None preserves MEMORY with optimize=True and SQLite's setting otherwise.
+                一時領域の設定。実際の配置は SQLite のビルドにも依存します。
             strict_sql_validation: Trueの場合、未許可の関数等を含むクエリを拒否
             allowed_sql_functions: 追加で許可するSQL関数のリスト
             forbidden_sql_functions: 明示的に禁止するSQL関数のリスト
@@ -518,6 +536,8 @@ class NanaSQLite(MutableMapping):
             _shared_lock: 内部用：共有するロック
         """
         self._json_backend = _resolve_json_backend(json_backend)
+        _validate_temp_store(temp_store)
+        self._temp_store = temp_store
         self._json_loads = orjson.loads if self._json_backend == "orjson" else json.loads
         self._db_path: str = db_path
         # Extract parameters from kwargs for backward compatibility and internal use
@@ -812,9 +832,7 @@ class NanaSQLite(MutableMapping):
             self._lock = threading.RLock()
             self._is_connection_owner = True  # 接続の所有者
 
-            # 高速化設定（接続の所有者のみ）
-            if optimize:
-                self._apply_optimizations(cache_size_mb)
+            self._configure_new_connection()
 
         # テーブル作成
         with self._acquire_lock():
@@ -892,6 +910,13 @@ class NanaSQLite(MutableMapping):
     def _in_transaction(self, active: bool) -> None:
         self._connection_state.owner = self if active else None
 
+    def _configure_new_connection(self) -> None:
+        """Configure only newly opened handles. Changing temp_store drops existing TEMP objects."""
+        if self._optimize:
+            self._apply_optimizations(self._cache_size_mb)
+        if self._temp_store is not None or self._optimize:
+            self._connection.execute(_TEMP_STORE_PRAGMAS[self._temp_store or "memory"])
+
     def _apply_optimizations(self, cache_size_mb: int = 64) -> None:
         """
         APSWの高速化設定を適用
@@ -900,7 +925,6 @@ class NanaSQLite(MutableMapping):
         - synchronous=NORMAL: 安全性を保ちつつ高速化
         - mmap: メモリマップドI/Oで読み込み高速化
         - cache_size: SQLiteのメモリキャッシュ増加
-        - temp_store=MEMORY: 一時テーブルをメモリに
         """
         cursor = self._connection.cursor()
 
@@ -916,9 +940,6 @@ class NanaSQLite(MutableMapping):
         # キャッシュサイズ（負の値=KB単位）
         cache_kb = cache_size_mb * 1024
         cursor.execute(f"PRAGMA cache_size = -{cache_kb}")
-
-        # 一時テーブルをメモリに
-        cursor.execute("PRAGMA temp_store = MEMORY")
 
         # ページサイズ最適化（新規DBのみ効果あり）
         cursor.execute("PRAGMA page_size = 4096")
@@ -1031,8 +1052,7 @@ class NanaSQLite(MutableMapping):
     def _ttl_lock(self) -> Iterator[None]:
         # Sample *before* reading or writing. A foreign commit between SQL
         # and cache publication must not authorize deleting the newer row.
-        lock = self._lock if self._lock_timeout is None else _TimedLockContext(self._lock, self._lock_timeout)
-        with lock:
+        with self._acquire_lock(track_ttl=False):
             self._check_connection()
             previous = self._ttl_version
             if previous is None:
@@ -1042,7 +1062,7 @@ class NanaSQLite(MutableMapping):
             finally:
                 self._ttl_version = previous
 
-    def _acquire_lock(self) -> threading.RLock | _TimedLockContext | AbstractContextManager[None]:
+    def _acquire_lock(self, *, track_ttl: bool = True) -> threading.RLock | _TimedLockContext | AbstractContextManager[None]:
         """
         PERF-04: Return an appropriate context manager for lock acquisition.
 
@@ -1053,7 +1073,7 @@ class NanaSQLite(MutableMapping):
 
         Timeout case: returns a ``_TimedLockContext`` instance.
         """
-        if self._persistent_ttl:
+        if self._persistent_ttl and track_ttl:
             return self._ttl_lock()
         if self._lock_timeout is None:
             return self._lock  # RLock is a CM: fastest path
@@ -1112,7 +1132,7 @@ class NanaSQLite(MutableMapping):
                 return getattr(hook, "coerce", False)
         return self._coerce_raw
 
-    def _check_connection(self) -> None:
+    def _check_connection(self, *, allow_rollback_only: bool = False) -> None:
         """
         接続が有効かチェック
 
@@ -1127,6 +1147,9 @@ class NanaSQLite(MutableMapping):
                 "If you obtained this instance via .table(), ensure the primary "
                 "NanaSQLite instance remains open during usage."
             )
+
+        if self._connection_state.rollback_only and not allow_rollback_only:
+            raise NanaSQLiteTransactionError("Batch aborted the transaction. Roll back on the opening table.")
 
     def _format_key_validation_error_message(self, key: str, exc: Exception) -> str:
         """Build a standard bilingual validation message for a specific key."""
@@ -1596,27 +1619,38 @@ class NanaSQLite(MutableMapping):
             if self._v2_engine.get_status()["failed_count"]:
                 raise NanaSQLiteDatabaseError("Cannot iterate with unresolved failed writes")
 
-    def iter_items(self, batch_size: int = 1000) -> Iterator[tuple[str, Any]]:
+    def iter_items(self, batch_size: int = 1000, *, after_key: str | None = None) -> Iterator[tuple[str, Any]]:
         """Yield persisted KVS pairs in key order using bounded keyset pages.
 
+        Resume strictly after after_key using the table's key order. None
+        starts at the beginning, while "" skips an empty key. To resume a
+        partial page, pass the last successfully processed key.
         Flushes write-back data first and rejects unresolved failed writes.
         Applies decryption and read hooks without filling the cache. No cursor
         or lock survives a yield. Concurrent changes may affect later pages;
         use a verified backup when a stable export snapshot is required.
         """
-        if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size <= 0:
-            raise NanaSQLiteValidationError("batch_size must be a positive integer")
+        self._validate_key_page(batch_size, after_key)
         self._prepare_iteration()
-        after = None
         while True:
-            page = self._iter_items_page(after, batch_size)
+            page = self._iter_items_page(after_key, batch_size)
             if not page:
                 return
-            after = page[-1][0]
+            after_key = page[-1][0]
             yield from page
             if len(page) < batch_size:
                 return
             del page  # Release the consumed page before reading its successor.
+
+    def iter_values(self, batch_size: int = 1000, *, after_key: str | None = None) -> Iterator[Any]:
+        """Yield decoded values in key order, strictly after after_key.
+
+        Uses the bounded pages and read hooks of iter_items. Values may
+        repeat. Use iter_items to keep a key for resuming a later scan.
+        """
+        for _, value in self.iter_items(batch_size, after_key=after_key):
+            yield value
+            del value
 
     @staticmethod
     def _validate_key_page(batch_size: int, after_key: str | None) -> None:
@@ -1832,7 +1866,7 @@ class NanaSQLite(MutableMapping):
         軽量な SELECT 1 ... LIMIT 1 クエリで存在確認を行う。
         値の読み込みは __getitem__ の _ensure_cached に委譲する。
         """
-        if self._is_closed or self._parent_closed:
+        if self._is_closed or self._parent_closed or self._connection_state.rollback_only:
             self._check_connection()
         # FAST PATH: already cached
         if not self._lru_mode:
@@ -1961,7 +1995,7 @@ class NanaSQLite(MutableMapping):
 
     def get(self, key: str, default: Any = None) -> Any:
         """dict.get(key, default)"""
-        if self._is_closed or self._parent_closed:
+        if self._is_closed or self._parent_closed or self._connection_state.rollback_only:
             self._check_connection()
         if not self._lru_mode:
             # PERF-15: same try/except optimisation as __getitem__ (PERF-14).
@@ -2784,11 +2818,83 @@ class NanaSQLite(MutableMapping):
                 if callback is not None:
                     callback(self, key, old_value)
 
+    @contextmanager
+    def _batch_scope(self) -> Iterator[None]:
+        """Enclose V1 hooks, SQL and cache publication when joining a managed transaction."""
+        with self._acquire_lock():
+            conn = self._connection
+            state = self._connection_state
+            if state.owner is None:
+                if not conn.getautocommit():
+                    raise NanaSQLiteTransactionError("Batch refused inside an unmanaged SQLite transaction.")
+                yield
+                return
+            if conn.getautocommit():
+                state.rollback_only = True
+                self._invalidate_transaction_caches()
+                raise NanaSQLiteTransactionError("The SQLite transaction has already ended.")
+
+            # SQLite resolves repeated names from the innermost savepoint.
+            conn.execute("SAVEPOINT nanasqlite_batch")
+            state.batch_depth += 1
+            try:
+                yield
+                conn.execute("RELEASE nanasqlite_batch")
+            except BaseException:
+                self._rollback_batch()
+                raise
+            finally:
+                state.batch_depth -= 1
+
+    def _rollback_batch(self) -> None:
+        """Undo the innermost batch, or require outer rollback after a fatal SQLite error."""
+        conn = self._connection
+        try:
+            # RAISE(ROLLBACK) and some I/O errors can end the outer transaction.
+            # Keep ownership until rollback() so catching the error cannot turn
+            # subsequent writes into accidental autocommits.
+            if conn.getautocommit():
+                self._connection_state.rollback_only = True
+            else:
+                conn.execute("ROLLBACK TO nanasqlite_batch")
+                conn.execute("RELEASE nanasqlite_batch")
+        except BaseException:
+            self._connection_state.rollback_only = True
+            raise
+        finally:
+            self._invalidate_transaction_caches()
+
+    def _execute_batch(self, sql: str, params: list[tuple[str, str | bytes]] | list[tuple[str]]) -> None:
+        """Run prepared V1 changes with the shared lock held."""
+        conn = self._connection
+        if self._connection_state.batch_depth:
+            # A partial validator may have caught an exception from a nested hook.
+            self._check_connection()
+            if conn.getautocommit():
+                raise NanaSQLiteTransactionError("The SQLite transaction has already ended.")
+            conn.executemany(sql, params)
+            return
+
+        # Standalone calls acquire the writer only after preparing all values.
+        # A failed BEGIN never grants ownership of an existing transaction.
+        conn.execute(_BEGIN_IMMEDIATE)
+        try:
+            conn.executemany(sql, params)
+            conn.execute("COMMIT")
+        except BaseException:
+            try:
+                if not conn.getautocommit():
+                    conn.execute("ROLLBACK")
+            finally:
+                self._invalidate_transaction_caches()
+            raise
+
     def batch_update(self, mapping: dict[str, Any]) -> None:
         """
         一括書き込み（トランザクション + executemany使用で超高速）
 
         V1 は全件を準備し、一つのトランザクションで保存します。
+        明示取引中はセーブポイントを使い、確定は外側の取引に委ねます。
         V2 は全件の変換成功後に一括で書き戻しキューへ渡します。ディスクへの
         反映は別処理で、複数チャンクの確定や失敗があり得ます。
         個別に不正な値を除外する場合は batch_update_partial() を使ってください。
@@ -2843,7 +2949,7 @@ class NanaSQLite(MutableMapping):
         # TOCTOU race where two concurrent threads both pass before_write and write
         # conflicting values.  Serialization also happens inside the lock because it must
         # follow hook transformations (e.g. PydanticHook may change the value type).
-        with self._acquire_lock():
+        with self._batch_scope():
             # BUG-02 fix: always use hook-returned values regardless of self._coerce.
             if hooks:
                 # コピーオンライト: 変更が検出された場合のみ新しい dict を割り当てる。
@@ -2862,14 +2968,7 @@ class NanaSQLite(MutableMapping):
             old_values = self._batch_old_values(iter(mapping))
             self._validate_batch_hooks(mapping)
             params = [(key, self._serialize(value)) for key, value in mapping.items()]
-            cursor = self._connection.cursor()
-            cursor.execute(_BEGIN_IMMEDIATE)
-            try:
-                cursor.executemany(self._sql_kv_insert, params)
-                cursor.execute("COMMIT")
-            except Exception:
-                cursor.execute("ROLLBACK")
-                raise
+            self._execute_batch(self._sql_kv_insert, params)
             self._notify_batch_write_success(mapping, old_values)
             self._update_cache_batch(mapping)
 
@@ -2880,6 +2979,7 @@ class NanaSQLite(MutableMapping):
         `batch_update()` のアトミック契約は維持したまま、各キーを個別に準備し、
         バリデーションまたはシリアライズに失敗したキーだけをスキップして残りを書き込む。
         返り値は、拒否されたキーとその理由の辞書。
+        V1 の明示取引中、SQL 失敗時は受理したキーをまとめて取り消します。
 
         Args:
             mapping: 書き込むキーと値のdict
@@ -2893,7 +2993,10 @@ class NanaSQLite(MutableMapping):
         """
         # 検証から保存まで同じロックを保持し、他の writer による競合を防ぐ。
         # v2 retains its existing staged-write / non-strict uniqueness contract.
-        with nullcontext() if self._v2_mode else self._acquire_lock():
+        if not mapping:
+            return {}
+        self._check_connection()
+        with nullcontext() if self._v2_mode else self._batch_scope():
             return self._batch_update_partial_impl(mapping)
 
     def _partial_unique_state(self, mapping: dict[str, Any]) -> tuple[str, set[str]] | None:
@@ -2930,11 +3033,6 @@ class NanaSQLite(MutableMapping):
         return field, occupied
 
     def _batch_update_partial_impl(self, mapping: dict[str, Any]) -> dict[str, str]:
-        if not mapping:
-            return {}
-
-        self._check_connection()
-
         params: list[tuple[str, str | bytes]] = []
         accepted_values: dict[str, Any] = {}
         failed: dict[str, str] = {}
@@ -2988,18 +3086,10 @@ class NanaSQLite(MutableMapping):
             self._notify_batch_write_success(accepted_values, old_values)
             return failed
 
-        with self._acquire_lock():
-            old_values = self._batch_old_values(iter(accepted_values))
-            cursor = self._connection.cursor()
-            cursor.execute(_BEGIN_IMMEDIATE)
-            try:
-                cursor.executemany(self._sql_kv_insert, params)
-                cursor.execute("COMMIT")
-            except Exception:
-                cursor.execute("ROLLBACK")
-                raise
-            self._notify_batch_write_success(accepted_values, old_values)
-            self._update_cache_batch(accepted_values)
+        old_values = self._batch_old_values(iter(accepted_values))
+        self._execute_batch(self._sql_kv_insert, params)
+        self._notify_batch_write_success(accepted_values, old_values)
+        self._update_cache_batch(accepted_values)
 
         return failed
 
@@ -3008,6 +3098,7 @@ class NanaSQLite(MutableMapping):
         一括削除（トランザクション + executemany使用で高速）
 
         v1.0.3rc5でexecutemanyによる最適化を追加。
+        V1 の明示取引中はセーブポイントを使い、確定は外側の取引に委ねます。
 
         Args:
             keys: 削除するキーのリスト
@@ -3037,7 +3128,7 @@ class NanaSQLite(MutableMapping):
         # SEC-05 (BUG-03 batch_delete fix): hooks are called inside the lock for
         # consistency with __delitem__ non-v2 path.  self._lock is a threading.RLock
         # so reentrant calls from hooks succeed without deadlock.
-        with self._acquire_lock():
+        with self._batch_scope():
             old_values = self._batch_old_values(iter(keys))
             # PERF-22: Only iterate keys for before_delete hooks; skip entirely when
             # no hooks are registered (the common case).  This avoids O(n) Python
@@ -3046,21 +3137,7 @@ class NanaSQLite(MutableMapping):
                 for key in old_values:
                     for hook in self._hooks:
                         hook.before_delete(self, key)
-            cursor = self._connection.cursor()
-            cursor.execute(_BEGIN_IMMEDIATE)
-            try:
-                # executemany用のタプルリストを作成
-                params = [(key,) for key in keys]
-                cursor.executemany(self._sql_kv_delete, params)
-                cursor.execute("COMMIT")
-            except BaseException:
-                try:
-                    if not self._connection.getautocommit():
-                        self._connection.execute("ROLLBACK")
-                finally:
-                    self.clear_cache()
-                    self._invalidate_hook_indexes()
-                raise
+            self._execute_batch(self._sql_kv_delete, [(key,) for key in keys])
             # A busy COMMIT can still fail after every DELETE has succeeded.
             if self._lru_mode:
                 for key in keys:
@@ -3408,8 +3485,7 @@ class NanaSQLite(MutableMapping):
                         sidecar_err,
                     )
                 self._connection = apsw.Connection(self._db_path)
-                if self._optimize:
-                    self._apply_optimizations(self._cache_size_mb)
+                self._configure_new_connection()
 
                 # PERF-D: Refresh the pre-cached stat key after restore since
                 # the database file has been replaced.
@@ -3447,8 +3523,7 @@ class NanaSQLite(MutableMapping):
                 try:
                     if live_connection_closed:
                         self._connection = apsw.Connection(self._db_path)
-                        if self._optimize:
-                            self._apply_optimizations(self._cache_size_mb)
+                        self._configure_new_connection()
                     for child in children:
                         child._connection = self._connection
                     if self._v2_mode:
@@ -4877,6 +4952,8 @@ class NanaSQLite(MutableMapping):
             ) from e
 
     def _require_transaction_owner(self) -> None:
+        if self._connection_state.batch_depth:
+            raise NanaSQLiteTransactionError("Cannot end the outer transaction from a batch hook.")
         if not self._in_transaction:
             raise NanaSQLiteTransactionError(
                 "No transaction in progress. Call begin_transaction() first or use the transaction() context manager."
@@ -4922,17 +4999,20 @@ class NanaSQLite(MutableMapping):
             NanaSQLiteConnectionError: 接続が閉じられている場合
             NanaSQLiteDatabaseError: ロールバックに失敗した場合
         """
-        self._check_connection()
-
         try:
-            with self._acquire_lock():
+            # Rollback is also the recovery path when a batch has aborted the
+            # transaction. It only needs the lock, without sampling data_version.
+            with self._acquire_lock(track_ttl=False):
+                self._check_connection(allow_rollback_only=True)
                 self._require_transaction_owner()
                 try:
-                    self._connection.execute("ROLLBACK")
+                    if not (self._connection_state.rollback_only and self._connection.getautocommit()):
+                        self._connection.execute("ROLLBACK")
                 finally:
                     # Preserve ownership if SQLite still needs an explicit rollback.
                     if self._connection.getautocommit():
                         self._in_transaction = False
+                        self._connection_state.rollback_only = False
                     self._invalidate_transaction_caches()
         except apsw.Error as e:
             raise NanaSQLiteDatabaseError(
@@ -5246,6 +5326,7 @@ class NanaSQLite(MutableMapping):
                 self._db_path,
                 table=table_name,
                 json_backend=self._json_backend,
+                temp_store=self._temp_store,
                 cache_strategy=strat,
                 cache_size=size,
                 cache_ttl=ttl,

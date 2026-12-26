@@ -23,7 +23,7 @@ RC2_METHODS = ("put_if_absent", "count_present", "find_items_by", "iter_keys", "
 
 METHOD_GROUPS = {
     "Constructor": ["__init__"],
-    "Core Methods": ["close", "table"],
+    "Core Methods": ["close", "table", "get_admission_stats"],
     "Dictionary Interface": [
         "__getitem__",
         "__setitem__",
@@ -50,6 +50,10 @@ METHOD_GROUPS = {
         *BATCH_READ_METHODS,
         *RC2_METHODS,
         *("a" + name for name in RC2_METHODS),
+        "iter_items",
+        "aiter_items",
+        "iter_values",
+        "aiter_values",
         "batch_update",
         "batch_update_partial",
         "batch_delete",
@@ -422,12 +426,13 @@ def generate_class_md(cls_obj, title, description="", lang="ja"):
             prefix = "async " if inspect.iscoroutinefunction(method) or inspect.isasyncgenfunction(method) else ""
             md += f"```python\n{prefix}def {name}{clean_signature(str(sig))}\n```\n\n"
             source_name = name[1:] if is_async and name.startswith("a") and name[1:] in RC2_METHODS else name
-            if is_async and name in ("items", "values"):
+            if is_async and name in ("items", "values", "iter_items", "iter_values"):
                 source_name = "a" + name
-            if is_async and name in ("aupsert", "abatch_update", "abatch_update_partial", "afind_by"):
+            if is_async and name in ("aupsert", "abatch_update", "abatch_update_partial", "abatch_delete", "afind_by"):
                 source_name = name[1:]
             if source_name in (
-                *BATCH_READ_METHODS, *RC2_METHODS, "table", "alist_indexes", "list_indexes",
+                *BATCH_READ_METHODS, *RC2_METHODS, "get_admission_stats", "batch_delete", "arestore",
+                "iter_items", "aiter_items", "iter_values", "aiter_values", "table", "alist_indexes", "list_indexes",
                 "upsert", "items", "values", "aitems", "avalues", "find_by", "batch_update", "batch_update_partial",
             ):
                 doc = localized_api_docs(source_name, lang, is_async)

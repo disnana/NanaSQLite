@@ -14,9 +14,21 @@
 
 ## English
 
-### What changed since 1.7.1
+### NanaSQLite 1.8.0
 
-**1.8.0rc2 is a release candidate dated 2026-12-13.** Review the [RC2 upgrade guide](docs/site/en/rc2.md) before changing versions.
+**NanaSQLite 1.8.0 is the stable release.** Back up your database and verify the upgrade on a copy. The [upgrade guide](docs/site/en/upgrade_1_8.md) includes a runnable backup and restore check.
+
+| Change since RC2 | When to use it |
+| --- | --- |
+| [Restore with a read pool](docs/site/en/async_guide.md) | Close other clients and call `await db.arestore(path)` on the parent to refresh pooled SQL reads. Keep `read_pool_size=0` for in-memory databases and empty paths. |
+| [Resume a scan](docs/site/en/scale_options.md) | Pass the last processed key as `after_key` to `iter_items`. Use `iter_values` for values alone. Later pages may see new writes. |
+| [Group V1 batches](docs/site/en/transaction_guide.md) | Commit parent and child batches together inside `transaction()`. Check rejections from `batch_update_partial`. |
+| [Configure temporary storage](docs/site/en/scale_options.md) | Set `temp_store` for the main connection and pooled readers. The default `None` preserves prior behavior. |
+| [Reject excess async work](docs/site/en/scale_options.md) | With `max_pending_operations` set, `admission_timeout=0` raises `asyncio.TimeoutError` when full. Inspect `get_admission_stats()` without `await`. |
+
+### Earlier changes from 1.7.1 through 1.8.0
+
+See the [RC2 upgrade guide](docs/site/en/rc2.md) for examples and compatibility checks.
 
 | Task | API or fix | Options and behavior |
 | --- | --- | --- |
@@ -45,15 +57,14 @@ Snapshots require idle v1 connections with immediate persistence, without TTL or
 
 ### 📦 Installation
 
-Choose one command in a fresh virtual environment. Pin the release candidate to try the new APIs.
+Choose a command in a fresh virtual environment. The standard install does not add optional JSON or speed dependencies.
 
-| Version | PyPI installation |
+| Version | Installation |
 | --- | --- |
-| Stable | `python -m pip install nanasqlite` |
-| Release candidate | `python -m pip install "nanasqlite==1.8.0rc2"` |
-| Release candidate with the speed extra | `python -m pip install "nanasqlite[speed]==1.8.0rc2"` |
+| NanaSQLite 1.8.0 | `python -m pip install "nanasqlite==1.8.0"` |
+| 1.8.0 with the speed extra | `python -m pip install "nanasqlite[speed]==1.8.0"` |
 
-For other extras, add `==1.8.0rc2` after the closing bracket to select the candidate.
+For another optional extra, replace `speed` with its name. The `[speed]`, `[dev]` and `[all]` extras include `orjson` 3.13.0, which is affected by four known OSV advisories: [PYSEC-2026-4403](https://osv.dev/vulnerability/PYSEC-2026-4403), [PYSEC-2026-4404](https://osv.dev/vulnerability/PYSEC-2026-4404), [PYSEC-2026-4405](https://osv.dev/vulnerability/PYSEC-2026-4405) and [PYSEC-2026-4406](https://osv.dev/vulnerability/PYSEC-2026-4406). For workloads that process untrusted JSON, use `json_backend="json"`; the standard backend requires values such as `datetime` and UUIDs to be converted before writing. See [JSON backend compatibility](docs/site/en/json_compatibility.md) for the differences and examples.
 
 ```bash
 # Optional dependencies (orjson, lru-dict, nanalib)
@@ -73,7 +84,7 @@ uv sync --group spec
 tox -e spec
 ```
 
-**Choosing a JSON backend.** Both sync and async constructors keep `json_backend="auto"` by default. This selects `orjson` when importable, otherwise standard `json`. Set `"json"` to use the standard library or `"orjson"` to require the optional package.
+**Choosing a JSON backend.** Both sync and async constructors keep `json_backend="auto"` by default. This selects `orjson` when importable, otherwise standard `json`. Set `"json"` to use the standard library or `"orjson"` to require the optional package. See the advisory note above before using `orjson` with untrusted JSON.
 
 ```python
 from nanasqlite import NanaSQLite
@@ -253,8 +264,7 @@ db = NanaSQLite("mydata.db",
 
 # v1.2.0 Read-Only Connection Pool (Async only)
 async with AsyncNanaSQLite("mydata.db", read_pool_size=5) as db:
-    # Heavy read operations (query, fetch_all) use the pool automatically
-    # allowing parallel execution without blocking writes or other reads
+    # The parent can use pooled SQL reads outside explicit transactions.
     results = await asyncio.gather(
         db.query("logs", where="level=?", parameters=("ERROR",)),
         db.query("logs", where="level=?", parameters=("INFO",)),
@@ -323,9 +333,21 @@ db.sql_insert("users", {"name": "Alice", "age": 25})
 
 ## 日本語
 
-### 1.7.1 からの変更点
+### NanaSQLite 1.8.0
 
-**1.8.0rc2 は 2026-12-13 のリリース候補です。** 更新前に [RC2 の使い分けと移行](docs/site/rc2.md)をご確認ください。
+**NanaSQLite 1.8.0 は正式版です。** DB をバックアップし、コピーで更新を確認してください。[移行ガイド](docs/site/upgrade_1_8.md)にバックアップと復元の実行例があります。
+
+| RC2 からの変更点 | 使いどころ |
+| --- | --- |
+| [読み取りプールを使った復元](docs/site/async_guide.md) | 他のクライアントを閉じ、親の `await db.arestore(path)` で復元後にプールを再作成します。メモリ DB と空パスでは `read_pool_size=0` を使います。 |
+| [走査の再開](docs/site/scale_options.md) | `iter_items` の `after_key` に処理済みの最後のキーを指定します。値だけなら `iter_values` を使います。ページ間に更新が見える場合があります。 |
+| [V1 バッチの一括確定](docs/site/transaction_guide.md) | `transaction()` 内で親子のバッチをまとめます。`batch_update_partial` の拒否結果を確認してください。 |
+| [一時領域の選択](docs/site/scale_options.md) | 主接続とプールの一時領域を `temp_store` で指定します。既定の `None` は従来の設定を維持します。 |
+| [非同期の受付制御](docs/site/scale_options.md) | `max_pending_operations` と `admission_timeout=0` を指定すると満杯時に即座に `asyncio.TimeoutError` が発生します。`get_admission_stats()` は `await` なしで呼びます。 |
+
+### 1.7.1 から 1.8.0 までの変更点
+
+使用例と互換性については [RC2 の使い分けと移行](docs/site/rc2.md)をご確認ください。
 
 | 目的 | API・修正 | オプションと動作 |
 | --- | --- | --- |
@@ -354,15 +376,14 @@ db.sql_insert("users", {"name": "Alice", "age": 25})
 
 ### 📦 インストール
 
-新しい仮想環境で、次のいずれかを実行してください。新機能を試す場合はリリース候補の版を指定します。
+新しい仮想環境で、次のいずれかを実行してください。通常のインストールでは JSON や高速化用のオプション依存を追加しません。
 
-| バージョン | PyPI からのインストール |
+| バージョン | インストール |
 | --- | --- |
-| 安定版 | `python -m pip install nanasqlite` |
-| リリース候補 | `python -m pip install "nanasqlite==1.8.0rc2"` |
-| 高速化用の依存関係を含むリリース候補 | `python -m pip install "nanasqlite[speed]==1.8.0rc2"` |
+| NanaSQLite 1.8.0 | `python -m pip install "nanasqlite==1.8.0"` |
+| 高速化用の依存関係を含める | `python -m pip install "nanasqlite[speed]==1.8.0"` |
 
-ほかのオプションでも、リリース候補を選ぶには閉じ括弧 `]` の直後に `==1.8.0rc2` を付けます。
+ほかのオプションを追加する場合は `[speed]` の `speed` を希望のオプション名に置き換えます。`[speed]`・`[dev]`・`[all]` には `orjson` 3.13.0 が含まれます。この版には既知の OSV 勧告 4 件があります：[PYSEC-2026-4403](https://osv.dev/vulnerability/PYSEC-2026-4403)、[PYSEC-2026-4404](https://osv.dev/vulnerability/PYSEC-2026-4404)、[PYSEC-2026-4405](https://osv.dev/vulnerability/PYSEC-2026-4405)、[PYSEC-2026-4406](https://osv.dev/vulnerability/PYSEC-2026-4406)。信頼できない JSON を扱う場合は `json_backend="json"` を指定してください。標準バックエンドでは `datetime` や UUID などを保存前に変換する必要があります。違いと例は[JSON バックエンドの互換性](docs/site/json_compatibility.md)をご覧ください。
 
 ```bash
 # 高速化オプション（orjson、lru-dict、nanalib）
@@ -563,7 +584,7 @@ db = NanaSQLite("mydata.db",
 
 # v1.2.0 読み取り専用接続プール（非同期のみ）
 async with AsyncNanaSQLite("mydata.db", read_pool_size=5) as db:
-    # 重い読み取り操作（query, fetch_all）は自動的にプールを使用
+    # 明示取引の外で親の SQL 読み取りにプールを利用
     results = await asyncio.gather(
         db.query("logs", where="level=?", parameters=("ERROR",)),
         db.query("logs", where="level=?", parameters=("INFO",))

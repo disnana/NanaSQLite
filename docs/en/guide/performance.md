@@ -53,7 +53,7 @@ The **default behavior**. Data is cached in memory indefinitely once accessed.
 ### 3. TTL Cache (`CacheType.TTL`)
 **Introduced in v1.3.1**. Set an expiration time for data. `cache_persistence_ttl=True` enables automatic deletion from the DB.
 
-### Indexed partial imports in 1.8.0rc2
+### Indexed partial imports in 1.8.0
 
 When skipping invalid records is acceptable, `batch_update_partial` returns rejected keys and reasons. For a single built-in `UniqueHook("email", use_index=True)` on immediate V1, the library reuses the set of occupied string values within a fresh-key batch. Custom hooks, replacements and mixed types use the general path. The additional set needs space proportional to distinct field values.
 
@@ -66,7 +66,7 @@ Run `python scripts/benchmark_partial_unique.py RC1_ROOT src` from a source chec
 The `[speed]` extra installs `orjson`, `lru-dict` and `nanalib`. When you select `CacheType.LRU`, NanaSQLite uses `lru-dict` if available and otherwise uses `OrderedDict`. Measure cache hits and misses separately.
 
 ```bash
-# Release candidate with optional speed dependencies
+# Reproduce the RC1 benchmark
 python -m pip install "nanasqlite[speed]==1.8.0rc1"
 ```
 

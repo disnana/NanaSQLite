@@ -1,6 +1,6 @@
 # Async Support Quick Guide
 
-One task owns an explicit transaction across parent and child tables. [Choosing an operation and upgrading to RC2](./rc2)
+One task owns an explicit transaction across parent and child tables. [Upgrading from RC2 to 1.8.0](./upgrade_1_8.md)
 
 ## Why Async?
 
@@ -32,8 +32,8 @@ user = db["user"]  # Blocks event loop!
 
 # ✅ Async version (non-blocking with thread pool)
 from nanasqlite import AsyncNanaSQLite
-# Use max_workers for write/heavy concurrency, read_pool_size for parallel reads
-async with AsyncNanaSQLite("app.db", max_workers=10, read_pool_size=4) as db:
+# KV reads use the cache or the main connection
+async with AsyncNanaSQLite("app.db", max_workers=5, max_pending_operations=8) as db:
     user = await db.aget("user")  # Does not block event loop
 ```
 
@@ -48,9 +48,8 @@ from nanasqlite import AsyncNanaSQLite
 async def main():
     # Use context manager (recommended)
     # max_workers: threads for general tasks
-    # read_pool_size: dedicated connections for parallel reads (v1.2.0+)
     # lock_timeout: maximum seconds to wait for the internal lock; None waits indefinitely
-    async with AsyncNanaSQLite("mydata.db", max_workers=5, read_pool_size=4, lock_timeout=2.0) as db:
+    async with AsyncNanaSQLite("mydata.db", max_workers=5, lock_timeout=2.0) as db:
         # Database operations
         await db.aset("key", "value")
         value = await db.aget("key")
@@ -117,7 +116,7 @@ async with AsyncNanaSQLite("mydata.db") as db:
     )
 ```
 
-Use `asyncio.gather()` for independent reads. To read related keys at one SQLite snapshot in 1.8.0rc2, use `await db.abatch_get_snapshot(keys)`. For presence alone use `await db.abatch_contains_snapshot(keys)`. See [snapshot reads](./snapshot_reads.md) for limits and cancellation behavior.
+Use `asyncio.gather()` for independent reads. To read related keys at one SQLite snapshot, use `await db.abatch_get_snapshot(keys)`. For presence alone use `await db.abatch_contains_snapshot(keys)`. See [snapshot reads](./snapshot_reads.md) for limits and cancellation behavior.
 
 ## Web Framework Usage
 
@@ -202,49 +201,47 @@ async with AsyncNanaSQLite("mydata.db") as db:
 
 ## Performance Tips
 
-### 1. Thread Pool Optimization
+### 1. Bound concurrent work
 
-Adjust max_workers based on load:
+`max_workers` (default 5) caps worker threads. Writes on a single connection run in sequence. Try `max_pending_operations` to bound submitted and running jobs and cap the queue in the application as well. Compare throughput, rejected requests and end-to-end p95 and p99 separately for reads and writes. For multiple keys, consider `abatch_get` or `abatch_get_snapshot`.
 
-```python
-# Low load application (default)
-async with AsyncNanaSQLite("mydata.db") as db:
-    pass
+In [1.8.0](./scale_options.md), set a limit and `admission_timeout=0` to raise `asyncio.TimeoutError` immediately when full. Call `db.get_admission_stats()` without `await` for shared pending, submitted and timeout counts. Cache-only reads are excluded. On RC2, use a positive number of seconds for a finite timeout.
 
-# High load application (many concurrent connections)
-async with AsyncNanaSQLite("mydata.db", max_workers=20) as db:
-    # Efficiently handle 100 concurrent operations
-    results = await asyncio.gather(*[db.aget(f"key_{i}") for i in range(100)])
-```
+### 2. Use a read-only connection pool
 
-**Recommended settings:**
-- **Development**: max_workers=5 (default)
-- **Production (medium)**: max_workers=10-15
-- **Production (large)**: max_workers=20-50
-
-### 2. Read-Only Connection Pool (v1.2.0+)
-
-By default, all operations share a single SQLite connection. If you have many concurrent reads, these reads might wait for each other. 
-
-By setting `read_pool_size`, you can create a pool of read-only connections that allow true parallel reads:
+Try `read_pool_size` for overlapping SQL reads from a database file. The default 0 uses only the main connection. The parent's `query`, `query_with_pagination`, `fetch_one` and `fetch_all` can use the pool outside explicit transactions. `aget` uses the cache or main connection. Child tables and reads inside explicit transactions use the main connection. Each pool connection has a separate page cache.
 
 ```python
-# Enable parallel reads with 4 dedicated connections
-db = AsyncNanaSQLite("app.db", read_pool_size=4)
+import asyncio
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from nanasqlite import AsyncNanaSQLite
 
-# These reads will now run in parallel across multiple connections
-results = await asyncio.gather(
-    db.aget("key1"),
-    db.aget("key2"),
-    db.aget("key3"),
-    db.aget("key4")
-)
+
+async def main():
+    with TemporaryDirectory() as tmp:
+        path = str(Path(tmp) / "orders.db")
+        async with AsyncNanaSQLite(
+            path, max_workers=5, read_pool_size=2, max_pending_operations=8
+        ) as db:
+            await db.abatch_update({"order-1": 10, "order-2": 20})
+            results = await asyncio.gather(*(
+                db.query(columns=["key"], where="key = ?", parameters=(key,))
+                for key in ("order-1", "order-2")
+            ))
+            assert results == [[{"key": "order-1"}], [{"key": "order-2"}]]
+
+
+asyncio.run(main())
 ```
 
-**When to use:**
-- High read traffic (e.g., public API endpoints)
-- Complex SQL queries that take time
-- Using WAL mode (enabled by default) where readers don't block writers
+#### Restore and in-memory databases
+
+- Keep `read_pool_size=0` for `:memory:`, `file::memory:…` and the empty path `""`. With a positive pool size, RC2 can read a separate, empty database. 1.8.0 raises `ValueError` at construction.
+- **On 1.8.0rc2**, pooled reads may return pre-restore rows. Close all clients, use a dedicated connection without a pool to restore, close it, and reopen the clients.
+- **On 1.8.0**, finish transactions, close other clients and call `await db.arestore(path)` on the parent. Calling `db.sync_db.restore(...)` bypasses async pool management. Restore drains admitted parent and child work and closes the readers before replacing the database. It then rebuilds the pool. New requests during restore raise `NanaSQLiteTransactionError`.
+- Finish scans before restoring. An iterator can retain rows fetched from the old file. Start a new iterator after restore. Close handles to child tables absent from the backup and recreate those tables with `table()` only if needed.
+- An `admission_timeout` before submission leaves the database unchanged. Cancelling after submission waits for the worker. Check the result before retrying. If rebuilding the pool fails, close and reopen the client.
 
 ### 3. Use Batch Operations
 

@@ -201,7 +201,7 @@ results = db.batch_get(["k1", "k2", "k3"])
 db.batch_delete(["k1", "k2"])
 ```
 
-In 1.8.0rc2, [snapshot reads](./snapshot_reads.md) leave both cached values and cached absences untouched. Use `get_fresh()` or `refresh()` to update the cache after an external write.
+In 1.8.0, [snapshot reads](./snapshot_reads.md) leave both cached values and cached absences untouched. Use `get_fresh()` or `refresh()` to update the cache after an external write.
 
 ## Cache Usage with Async
 

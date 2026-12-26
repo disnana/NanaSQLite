@@ -29,9 +29,10 @@ import logging
 import math
 import queue
 import weakref
+from collections import OrderedDict
 from collections.abc import AsyncIterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, suppress
+from contextlib import ExitStack, contextmanager, suppress
 from typing import Any, Literal
 
 import apsw
@@ -49,6 +50,7 @@ from .compat import (
 )
 from .core import (
     _BATCH_GET_CHUNK_SIZE,
+    _TEMP_STORE_PRAGMAS,
     _UNSET,
     IDENTIFIER_PATTERN,
     NanaSQLite,
@@ -56,21 +58,94 @@ from .core import (
     _is_read_sql,
     _resolve_json_backend,
     _resolve_ttl_scope,
+    _validate_temp_store,
 )
-from .exceptions import NanaSQLiteClosedError, NanaSQLiteDatabaseError, NanaSQLiteTransactionError
+from .exceptions import (
+    NanaSQLiteClosedError,
+    NanaSQLiteConnectionError,
+    NanaSQLiteDatabaseError,
+    NanaSQLiteTransactionError,
+)
 from .protocols import NanaHook
 
 
 class _Admission:
     """Shared across wrappers using the same executor; event-loop owned."""
 
-    def __init__(self, limit: int | None) -> None:
-        self.semaphore = asyncio.Semaphore(limit) if limit is not None else None
+    def __init__(self, limit: int | None, timeout: float | None) -> None:
+        self.limit = limit
+        self.timeout = timeout
+        self._reserved = 0
+        self._queue: OrderedDict[asyncio.Future[bool], float | None] = OrderedDict()
+        self.waiting = 0
+        self.admitted = 0
+        self.timed_out = 0
+        self.cancelled_waiting = 0
+        self.cancelled_active = 0
         self.active: set[asyncio.Future] = set()
         self.closing = False
         self.transaction_owner: asyncio.Task | None = None
+        self.restore_done: asyncio.Future | None = None
+        self.pool_failed = False
+
+    @staticmethod
+    def _expire(ticket: asyncio.Future[bool]) -> None:
+        if not ticket.done():
+            ticket.set_result(False)
+
+    async def _wait_for_slot(self) -> bool:
+        # A single loop-owned future avoids a separate wait_for(acquire()) task.
+        # On older Python versions that task could absorb caller cancellation.
+        loop = asyncio.get_running_loop()
+        ticket: asyncio.Future[bool] = loop.create_future()
+        deadline = loop.time() + self.timeout if self.timeout is not None else None
+        timer = loop.call_at(deadline, self._expire, ticket) if deadline is not None else None
+        self._queue[ticket] = deadline
+        self.waiting += 1
+        try:
+            return await ticket
+        except asyncio.CancelledError:
+            self.cancelled_waiting += 1
+            # Cancellation after a direct grant but before task resumption must
+            # transfer that reservation, even when this was the last waiter.
+            if ticket.done() and not ticket.cancelled() and ticket.result():
+                self.release()
+            raise
+        finally:
+            self.waiting -= 1
+            self._queue.pop(ticket, None)
+            if timer is not None:
+                timer.cancel()
+
+    async def acquire(self) -> None:
+        if self.limit is None:
+            return
+        if self._reserved < self.limit:
+            self._reserved += 1
+        elif self.timeout == 0 or not await self._wait_for_slot():
+            self.timed_out += 1
+            raise asyncio.TimeoutError("No admission slot available")
+
+    def release(self) -> None:
+        if self.limit is None:
+            return
+        while self._queue:
+            ticket, deadline = self._queue.popitem(last=False)
+            if ticket.done():
+                continue
+            if deadline is not None and ticket.get_loop().time() >= deadline:
+                ticket.set_result(False)
+                continue
+            # Keep the slot reserved until this waiter submits work or cancels.
+            ticket.set_result(True)
+            return
+        self._reserved -= 1
 
     def check_owner(self) -> None:
+        if self.restore_done is not None:
+            raise NanaSQLiteTransactionError("Database restore in progress. Wait for arestore() to finish.")
+        if self.pool_failed:
+            raise NanaSQLiteConnectionError("Read pool unavailable after restore. Close and reopen the database.")
         if self.transaction_owner is None:
             return
         try:
@@ -83,11 +158,13 @@ class _Admission:
             )
 
     async def run_owned(self, future: asyncio.Future) -> Any:
-        """Drain the single transaction worker before delivering even repeated cancellation."""
+        """Drain the exclusive worker before delivering even repeated cancellation."""
+        self.admitted += 1
         self.active.add(future)
         try:
             return await asyncio.shield(future)
         except asyncio.CancelledError:
+            self.cancelled_active += 1
             # A second cancellation must not allow rollback to race the worker.
             # wait() does not cancel its input, nor does it propagate its error.
             while not future.done():
@@ -100,9 +177,11 @@ class _Admission:
             self.active.discard(future)
 
     def completed(self, future: asyncio.Future) -> None:
-        self.active.discard(future)
-        if self.semaphore is not None:
-            self.semaphore.release()
+        # The awaiter may already have observed completion before this callback.
+        if future not in self.active:
+            return
+        self.active.remove(future)
+        self.release()
         # A cancelled caller cannot observe the worker's eventual exception.
         if not future.cancelled():
             future.exception()
@@ -164,6 +243,7 @@ class AsyncNanaSQLite:
         v2_config: V2Config | None = None,
         *,
         json_backend: Literal["auto", "json", "orjson"] = "auto",
+        temp_store: Literal["default", "file", "memory"] | None = None,
         **kwargs: Any,
     ) -> None:
         """
@@ -177,7 +257,15 @@ class AsyncNanaSQLite:
             bulk_load: Trueの場合、初期化時に全データをメモリに読み込む
             optimize: Trueの場合、WALモードなど高速化設定を適用
             cache_size_mb: SQLiteキャッシュサイズ（MB）、デフォルト64MB
+            temp_store: Temporary storage preference ("default", "file" or "memory") for the
+                main connection and every SQL reader. None keeps readers on MEMORY and
+                uses MEMORY on the main connection only with optimize=True.
+                一時領域の指定は読取プールにも適用します。None のときプールは従来どおり MEMORY です。
             max_workers: スレッドプール内の最大ワーカー数（デフォルト: 5）
+            read_pool_size: File-backed read-only SQL connections (default 0). Only fetch_one, fetch_all,
+                query and query_with_pagination use the pool outside transactions. KV reads and children do not.
+                ファイル DB の読取専用接続数（既定は 0）。メモリ DB・空パスでの正の指定は ValueError。
+                取引外の親の SQL 読取で使います。aget や子テーブルでは使いません。
             thread_name_prefix: スレッド名のプレフィックス（デフォルト: "AsyncNanaSQLite"）
             strict_sql_validation: Trueの場合、未許可の関数等を含むクエリを拒否 (v1.2.0)
             cache_strategy: キャッシュ戦略 (v1.1.0)
@@ -185,7 +273,7 @@ class AsyncNanaSQLite:
             lock_timeout: ロック取得のタイムアウト秒数。Noneで無制限待機。
             max_pending_operations: Optional positive bound on submitted executor
                 jobs (running plus queued), shared by table children.
-            admission_timeout: Positive timeout in seconds for admission only;
+            admission_timeout: Non-negative seconds for admission, zero fails fast;
                 None waits indefinitely. Requires max_pending_operations.
             cache_consistency: "manual" (default) or "auto", inherited by children.
             validator: バリデーション用スキーマ
@@ -194,6 +282,8 @@ class AsyncNanaSQLite:
             **kwargs: その他の設定項目のための可変引数 (allowed_sql_functions, cache_ttl 等)
         """
         self._json_backend = _resolve_json_backend(json_backend)
+        _validate_temp_store(temp_store)
+        self._temp_store = temp_store
         # Match the sync constructor before allocating the executor or deferring I/O.
         if validator is not None and not HAS_VALIDKIT:
             raise ImportError(
@@ -209,6 +299,8 @@ class AsyncNanaSQLite:
         forbidden_sql_functions = kwargs.get("forbidden_sql_functions")
         max_clause_length = kwargs.get("max_clause_length", 1000)
         read_pool_size = kwargs.get("read_pool_size", 0)
+        if read_pool_size > 0 and (not db_path or NanaSQLite._is_in_memory_path(str(db_path))):
+            raise ValueError("read_pool_size requires a file-backed database. Use read_pool_size=0 for :memory:.")
         cache_size = kwargs.get("cache_size")
         cache_ttl = kwargs.get("cache_ttl")
         cache_persistence_ttl = _resolve_ttl_scope(
@@ -239,14 +331,13 @@ class AsyncNanaSQLite:
             isinstance(admission_timeout, bool)
             or not isinstance(admission_timeout, (int, float))
             or not math.isfinite(admission_timeout)
-            or admission_timeout <= 0
+            or admission_timeout < 0
         ):
-            raise ValueError("admission_timeout must be a positive finite number or None")
+            raise ValueError("admission_timeout must be a non-negative finite number or None")
         if admission_timeout is not None and max_pending is None:
             raise ValueError("admission_timeout requires max_pending_operations")
         # Unbounded jobs must be drained too, including cancelled callers.
-        self._admission = _Admission(max_pending)
-        self._admission_timeout = admission_timeout
+        self._admission = _Admission(max_pending, admission_timeout)
         self._closing = False
         self._close_task: asyncio.Task | None = None
         self._initialization_task: asyncio.Task | None = None
@@ -408,6 +499,7 @@ class AsyncNanaSQLite:
                     self._db_path,
                     table=self._table,
                     json_backend=self._json_backend,
+                    temp_store=self._temp_store,
                     bulk_load=self._bulk_load,
                     optimize=self._optimize,
                     cache_size_mb=self._cache_size_mb,
@@ -439,29 +531,40 @@ class AsyncNanaSQLite:
                 ),
             )
 
-            # Initialize Read-Only Pool if requested
             if self._read_pool_size > 0:
-                self._read_pool = queue.Queue(maxsize=self._read_pool_size)
+                try:
+                    self._read_pool = await loop.run_in_executor(self._executor, self._open_read_pool)
+                except BaseException:
+                    # A failed attempt must never publish a partial pool or a writable fallback.
+                    db, self._db = self._db, None
+                    await loop.run_in_executor(self._executor, db.close)
+                    raise
 
-                def _init_pool_connection():
-                    # mode=ro (Read-Only) is mandatory for safety
-                    flags = apsw.SQLITE_OPEN_READONLY | apsw.SQLITE_OPEN_URI
-                    uri_path = f"file:{self._db_path}?mode=ro"
+    def _open_read_pool(self) -> queue.Queue:
+        """Build privately, closing every new handle if any step fails."""
+        pool: queue.Queue = queue.Queue(maxsize=self._read_pool_size)
+        with ExitStack() as cleanup:
+            for _ in range(self._read_pool_size):
+                # Match the main handle's exact filename, including literal URI punctuation.
+                # The main connection owns journal mode. Readers must not change it.
+                conn = apsw.Connection(self._db._connection.filename, flags=apsw.SQLITE_OPEN_READONLY)
+                cleanup.callback(conn.close)
+                conn.execute("PRAGMA synchronous = NORMAL")
+                conn.execute("PRAGMA mmap_size = 268435456")
+                conn.execute("PRAGMA cache_size = -2000")
+                # Readers historically use MEMORY even with an unoptimized main handle.
+                conn.execute(_TEMP_STORE_PRAGMAS[self._temp_store or "memory"])
+                pool.put_nowait(conn)
+            cleanup.pop_all()
+        return pool
 
-                    for _ in range(self._read_pool_size):
-                        conn = apsw.Connection(uri_path, flags=flags)
-                        # Apply optimizations to pool connections too (WAL, mmap)
-                        # We use a cursor to set PRAGMAs
-                        c = conn.cursor()
-                        c.execute("PRAGMA journal_mode = WAL")
-                        c.execute("PRAGMA synchronous = NORMAL")
-                        c.execute("PRAGMA mmap_size = 268435456")
-                        # Smaller cache for pool connections (don't hog memory)
-                        c.execute("PRAGMA cache_size = -2000")  # ~2MB
-                        c.execute("PRAGMA temp_store = MEMORY")
-                        self._read_pool.put(conn)
-
-                await loop.run_in_executor(self._executor, _init_pool_connection)
+    def _close_read_pool(self) -> None:
+        """All borrowers have returned their handles before this runs."""
+        pool, self._read_pool = self._read_pool, None
+        if pool is not None:
+            with ExitStack() as cleanup:
+                while not pool.empty():
+                    cleanup.callback(pool.get_nowait().close)
 
     @contextmanager
     def _read_connection(self):
@@ -481,6 +584,17 @@ class AsyncNanaSQLite:
             yield conn
         finally:
             pool.put(conn)
+
+    async def _drain_admitted(self, operation: str) -> None:
+        """Wait for accepted jobs before starting an exclusive operation."""
+        active = tuple(self._admission.active)
+        if not active:
+            return
+        # asyncio.wait leaves workers running on timeout or caller cancellation,
+        # including on Python 3.9 and 3.10 where asyncio.timeout is unavailable.
+        _, pending = await asyncio.wait(active, timeout=self._admission.timeout)
+        if pending:
+            raise asyncio.TimeoutError(f"Timed out waiting for pending work before {operation}")
 
     async def _run_in_executor(self, func, *args):
         """Bound submitted work; cancellation never frees a running worker slot.
@@ -503,12 +617,8 @@ class AsyncNanaSQLite:
             # BEGIN drained all accepted jobs. The owner submits at most one job at
             # a time, so even a rollback is within the bound without re-admission.
             return await admission.run_owned(loop.run_in_executor(self._executor, func, *args))
-        semaphore = admission.semaphore
-        if semaphore is not None:
-            if self._admission_timeout is None:
-                await semaphore.acquire()
-            else:
-                await asyncio.wait_for(semaphore.acquire(), self._admission_timeout)
+        if admission.limit is not None:
+            await admission.acquire()
         try:
             if self._closed or self._closing or admission.closing:
                 raise NanaSQLiteClosedError("Database is closing or closed")
@@ -516,12 +626,42 @@ class AsyncNanaSQLite:
             admission.check_owner()
             future = loop.run_in_executor(self._executor, func, *args)
         except BaseException:
-            if semaphore is not None:
-                semaphore.release()
+            admission.release()
             raise
+        admission.admitted += 1
         admission.active.add(future)
         future.add_done_callback(admission.completed)
-        return await asyncio.shield(future)
+        try:
+            return await asyncio.shield(future)
+        except asyncio.CancelledError:
+            admission.cancelled_active += 1
+            raise
+        finally:
+            # shield() can return inline for a completed future. A subsequent
+            # fail-fast call must see the free slot without another loop turn.
+            # A cancelled caller still leaves unfinished work to its callback.
+            if future.done():
+                admission.completed(future)
+
+    def get_admission_stats(self) -> dict[str, int | float | None]:
+        """Read a copy of the shared executor counters on the owning event loop.
+
+        親子テーブル共通の受付状況を待たずに取得します。初期化と終了処理を除き、
+        受付後のキャンセルでも実行が終わるまでは active に含めます。
+        Counts individual jobs, including exclusive transaction and restore jobs.
+        timed_out counts slot timeouts only. A cancelled caller may have written data.
+        """
+        admission = self._admission
+        return {
+            "max_pending_operations": admission.limit,
+            "admission_timeout": self._admission.timeout,
+            "waiting": admission.waiting,
+            "active": len(admission.active),
+            "admitted": admission.admitted,
+            "timed_out": admission.timed_out,
+            "cancelled_waiting": admission.cancelled_waiting,
+            "cancelled_active": admission.cancelled_active,
+        }
 
     async def aget_status(self) -> dict[str, Any]:
         """Return payload-free persistence diagnostics."""
@@ -533,24 +673,39 @@ class AsyncNanaSQLite:
         await self._ensure_initialized()
         return await self._run_in_executor(self._db.get_dlq_summary)
 
-    async def aiter_items(self, batch_size: int = 1000) -> AsyncIterator[tuple[str, Any]]:
-        """Async keyset iteration; see NanaSQLite.iter_items for consistency rules."""
+    async def aiter_items(
+        self, batch_size: int = 1000, *, after_key: str | None = None
+    ) -> AsyncIterator[tuple[str, Any]]:
+        """Yield pairs strictly after after_key, using NanaSQLite.iter_items consistency rules.
+
+        Save the last processed key for resumption. Later pages may see new commits.
+        """
+        # Preserve the original async ValueError for invalid batch sizes.
         if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size <= 0:
             raise ValueError("batch_size must be a positive integer")
+        NanaSQLite._validate_key_page(batch_size, after_key)
         await self._ensure_initialized()
         await self._run_in_executor(self._db._prepare_iteration)
-        after = None
         while True:
-            page = await self._run_in_executor(self._db._iter_items_page, after, batch_size)
+            page = await self._run_in_executor(self._db._iter_items_page, after_key, batch_size)
             if not page:
                 return
-            after = page[-1][0]
+            after_key = page[-1][0]
             for item in page:
                 self._admission.check_owner()
                 yield item
             if len(page) < batch_size:
                 return
             del item, page  # Release the consumed page before the next executor call.
+
+    async def aiter_values(self, batch_size: int = 1000, *, after_key: str | None = None) -> AsyncIterator[Any]:
+        """Yield values in key order from bounded pages, strictly after after_key.
+
+        Use aiter_items instead when a key is needed for resumption.
+        """
+        async for _, value in self.aiter_items(batch_size, after_key=after_key):
+            yield value
+            del value
 
     async def aiter_keys(self, batch_size: int = 1000, *, after_key: str | None = None) -> AsyncIterator[str]:
         """Read persisted keys one page at a time, strictly after after_key.
@@ -1617,11 +1772,7 @@ class AsyncNanaSQLite:
 
         try:
             # Reserve first. Already accepted work must finish outside our transaction.
-            if admission.active:
-                # wait() leaves existing workers untouched on cancellation or timeout.
-                _, pending = await asyncio.wait(tuple(admission.active), timeout=self._admission_timeout)
-                if pending:
-                    raise asyncio.TimeoutError("Timed out waiting for pending work before BEGIN")
+            await self._drain_admitted("BEGIN")
             await self._run_in_executor(begin)
         except BaseException:
             if started:
@@ -1772,6 +1923,8 @@ class AsyncNanaSQLite:
             async with self._init_lock:
                 pass
         if self._admission is not None:
+            if self._admission.restore_done is not None:
+                await asyncio.shield(self._admission.restore_done)
             active = tuple(self._admission.active)
             if active:
                 await asyncio.gather(*(asyncio.shield(f) for f in active), return_exceptions=True)
@@ -1789,31 +1942,10 @@ class AsyncNanaSQLite:
             child._mark_parent_closed()
         self._child_instances.clear()
 
-        # Close Read-Only Pool
-        if self._read_pool:
-            while True:
-                conn = None
-                try:
-                    conn = self._read_pool.get_nowait()
-                    conn.close()
-                except queue.Empty:
-                    # Queue is empty; safe to stop draining
-                    break
-                except AttributeError as e:
-                    # Unexpected AttributeError - log and continue cleanup for resilience
-                    logging.getLogger(__name__).warning(
-                        "Unexpected AttributeError during pool cleanup: %s (conn=%r)",
-                        e,
-                        conn,
-                    )
-                except apsw.Error as e:
-                    # Ignore close errors during best-effort cleanup but log at warning level
-                    logging.getLogger(__name__).warning(
-                        "Error while closing read-only NanaSQLite connection %r: %s",
-                        conn,
-                        e,
-                    )
-            self._read_pool = None
+        try:
+            self._close_read_pool()
+        except (AttributeError, apsw.Error) as error:
+            logging.getLogger(__name__).warning("Error closing read-only pool: %s", error)
 
         # 所有しているエグゼキューターをシャットダウン（ノンブロッキング）
         if self._owns_executor and self._executor is not None:
@@ -1928,6 +2060,7 @@ class AsyncNanaSQLite:
         async_sub_db._db_path = self._db_path
         async_sub_db._table = table_name
         async_sub_db._json_backend = sub_db.json_backend
+        async_sub_db._temp_store = self._temp_store
         async_sub_db._bulk_load = self._bulk_load
         async_sub_db._optimize = self._optimize
         async_sub_db._cache_size_mb = self._cache_size_mb
@@ -1939,7 +2072,6 @@ class AsyncNanaSQLite:
         async_sub_db._close_task = None
         async_sub_db._initialization_task = None
         async_sub_db._admission = self._admission
-        async_sub_db._admission_timeout = self._admission_timeout
         async_sub_db._cache_consistency = self._cache_consistency
         async_sub_db._memory_first = sub_db._memory_first
         async_sub_db._init_lock = None
@@ -2036,15 +2168,57 @@ class AsyncNanaSQLite:
         )
         await self._run_in_executor(operation)
 
+    def _restore_exclusive(self, source_path: str) -> None:
+        # File replacement leaves old readers on a detached database on POSIX
+        # and can fail outright on Windows. Release every reader before restore.
+        self._close_read_pool()
+        try:
+            self._db.restore(source_path)
+        finally:
+            if self._read_pool_size > 0 and not self._db._is_closed:
+                try:
+                    self._read_pool = self._open_read_pool()
+                except Exception as error:
+                    raise NanaSQLiteConnectionError(
+                        "Could not reopen the read pool. Close and reopen the database to check the restore result."
+                    ) from error
+
     async def arestore(self, source_path: str) -> None:
-        """
-        非同期で指定のパスからデータベースをリストアします。
+        """Restore a file backup on the primary instance with other connections closed.
+        Use arestore() to rebuild the SQL read pool after replacing the file.
+        Pending work drains within admission_timeout. New parent and child operations raise
+        NanaSQLiteTransactionError until completion. Cancellation after submission waits for the
+        worker and may leave the restored file in place. Check the result before retrying.
+        If the pool cannot reopen, close and reopen the client after NanaSQLiteConnectionError.
+
+        他の接続を閉じてから親の arestore() で復元し、SQL 読取プールを再作成します。
+        受付済み処理の完了を admission_timeout まで待ちます。復元中の親子の新規操作は
+        NanaSQLiteTransactionError になります。投入後に取り消しても復元は完了し得ます。
+        処理終了を待ってから結果を確認してください。プール再作成失敗による
+        NanaSQLiteConnectionError が出た場合は接続を閉じて開き直してください。
 
         Args:
+            source_path: Path to the backup file.
             source_path: リストア元のファイルパス
         """
         await self._ensure_initialized()
-        await self._run_in_executor(self._db.restore, source_path)
+        if not self._is_connection_owner:
+            raise NanaSQLiteConnectionError("Call arestore() on the primary instance, not a table().")
+        admission = self._admission
+        if admission.transaction_owner is not None:
+            raise NanaSQLiteTransactionError("Cannot restore while a transaction is in progress.")
+        loop = asyncio.get_running_loop()
+        done = loop.create_future()
+        admission.restore_done = done
+        try:
+            await self._drain_admitted("restore")
+            await admission.run_owned(loop.run_in_executor(self._executor, self._restore_exclusive, source_path))
+        finally:
+            # If the rebuild failed, block parent and child operations even if
+            # cancellation masked the worker's exception. close() still works.
+            admission.pool_failed = self._read_pool_size > 0 and self._read_pool is None
+            admission.restore_done = None
+            done.set_result(None)
 
     async def apragma(self, pragma_name: str, value: Any = None) -> Any:
         """
@@ -2225,6 +2399,8 @@ class AsyncNanaSQLite:
     count_present = acount_present
     put_if_absent = aput_if_absent
     iter_keys = aiter_keys
+    iter_items = aiter_items
+    iter_values = aiter_values
     afind_items_by = find_items_by
     contains = acontains
     keys = akeys
