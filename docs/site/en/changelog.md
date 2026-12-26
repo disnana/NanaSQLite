@@ -4,15 +4,15 @@ outline: [2, 3]
 
 # Changelog
 
-### [1.8.0rc3] - 2026-12-13
+### [1.8.0rc3]
 
-**Unpublished release candidate dated 2026-12-13 UTC.** Try the [upgrade and restore checks for RC2 users](/en/rc3.md) on a copy of your database. See [Large exports, grouped writes and async admission](/en/scale_options.md) for examples and trade-offs.
+**Unpublished release candidate.** Try the [upgrade and restore checks for RC2 users](/en/rc3.md) on a copy of your database. See [Large exports, grouped writes and async admission](/en/scale_options.md) for examples and trade-offs.
 
 #### Scans, temporary storage and batch writes
 
 - Added keyword-only `after_key` to `iter_items` and `aiter_items`. New `iter_values` and `aiter_values` scan values in key order using the same exclusive boundary. Later pages may see intervening writes.
 - Set `temp_store` to `"default"`, `"file"` or `"memory"` when opening main and pooled connections. The default `None` preserves prior behavior.
-- In an explicit V1 transaction, `batch_update`, `batch_delete` and `batch_update_partial` now use savepoints. A parent and its children can commit changes together. SQLite errors that abort the entire transaction require rollback cleanup. V2 write-back boundaries are unchanged.
+- In an explicit V1 transaction, `batch_update`, `batch_delete` and `batch_update_partial` now use savepoints. A parent and its children can commit changes together. If SQLite cannot recover the batch through its savepoint, roll back the transaction to clear its state. This also works with database-scope TTL. V2 write-back boundaries are unchanged.
 
 #### Async admission and restore
 

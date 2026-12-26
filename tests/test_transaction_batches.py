@@ -182,8 +182,9 @@ ROLLBACK_TRIGGER = (
 )
 
 
-def test_database_rollback_requires_cleanup_before_next_write():
-    with NanaSQLite(":memory:") as db, db.table("child") as child:
+@pytest.mark.parametrize("options", [{}, {"cache_strategy": "ttl", "cache_ttl": 300, "ttl_scope": "database"}])
+def test_database_rollback_requires_cleanup_before_next_write(options):
+    with NanaSQLite(":memory:", **options) as db, db.table("child") as child:
         db.execute(ROLLBACK_TRIGGER)
         with pytest.raises(apsw.ConstraintError, match="whole transaction"), db.transaction():
             child["earlier"] = 1
@@ -208,9 +209,10 @@ def test_database_rollback_requires_cleanup_before_next_write():
 
 
 @pytest.mark.asyncio
-async def test_async_batch_ownership_and_rollback(tmp_path):
+@pytest.mark.parametrize("options", [{}, {"cache_strategy": "ttl", "cache_ttl": 300, "ttl_scope": "database"}])
+async def test_async_batch_ownership_and_rollback(tmp_path, options):
     path = str(tmp_path / "txn.db")
-    async with AsyncNanaSQLite(path, read_pool_size=1) as db:
+    async with AsyncNanaSQLite(path, read_pool_size=1, **options) as db:
         child = await db.table("child")
         await child.aset("old", 100)
         async with db.transaction():
@@ -260,6 +262,12 @@ def test_interrupted_savepoint_cleanup_requires_whole_transaction_rollback():
             db._connection.setexectrace(None)
         with pytest.raises(NanaSQLiteTransactionError, match="Roll back"):
             db.commit()
+        with pytest.raises(NanaSQLiteTransactionError, match="Roll back"):
+            _ = db["prefix"]
+        with pytest.raises(NanaSQLiteTransactionError, match="Roll back"):
+            db.get("prefix")
+        with pytest.raises(NanaSQLiteTransactionError, match="Roll back"):
+            _ = "prefix" in db
         db.rollback()
         assert db.to_dict() == {}
 

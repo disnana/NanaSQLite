@@ -415,7 +415,7 @@ def _coherent_cache(method):
     if method.__name__ == "__getitem__":
         @wraps(method)
         def read(self, key):
-            if self._is_closed or self._parent_closed:
+            if self._is_closed or self._parent_closed or self._connection_state.rollback_only:
                 self._check_connection()
             if self._cache_consistency == "auto":
                 with self._acquire_lock():
@@ -1052,8 +1052,7 @@ class NanaSQLite(MutableMapping):
     def _ttl_lock(self) -> Iterator[None]:
         # Sample *before* reading or writing. A foreign commit between SQL
         # and cache publication must not authorize deleting the newer row.
-        lock = self._lock if self._lock_timeout is None else _TimedLockContext(self._lock, self._lock_timeout)
-        with lock:
+        with self._acquire_lock(track_ttl=False):
             self._check_connection()
             previous = self._ttl_version
             if previous is None:
@@ -1063,7 +1062,7 @@ class NanaSQLite(MutableMapping):
             finally:
                 self._ttl_version = previous
 
-    def _acquire_lock(self) -> threading.RLock | _TimedLockContext | AbstractContextManager[None]:
+    def _acquire_lock(self, *, track_ttl: bool = True) -> threading.RLock | _TimedLockContext | AbstractContextManager[None]:
         """
         PERF-04: Return an appropriate context manager for lock acquisition.
 
@@ -1074,7 +1073,7 @@ class NanaSQLite(MutableMapping):
 
         Timeout case: returns a ``_TimedLockContext`` instance.
         """
-        if self._persistent_ttl:
+        if self._persistent_ttl and track_ttl:
             return self._ttl_lock()
         if self._lock_timeout is None:
             return self._lock  # RLock is a CM: fastest path
@@ -1133,7 +1132,7 @@ class NanaSQLite(MutableMapping):
                 return getattr(hook, "coerce", False)
         return self._coerce_raw
 
-    def _check_connection(self) -> None:
+    def _check_connection(self, *, allow_rollback_only: bool = False) -> None:
         """
         接続が有効かチェック
 
@@ -1149,7 +1148,7 @@ class NanaSQLite(MutableMapping):
                 "NanaSQLite instance remains open during usage."
             )
 
-        if self._connection_state.rollback_only:
+        if self._connection_state.rollback_only and not allow_rollback_only:
             raise NanaSQLiteTransactionError("Batch aborted the transaction. Roll back on the opening table.")
 
     def _format_key_validation_error_message(self, key: str, exc: Exception) -> str:
@@ -1867,7 +1866,7 @@ class NanaSQLite(MutableMapping):
         軽量な SELECT 1 ... LIMIT 1 クエリで存在確認を行う。
         値の読み込みは __getitem__ の _ensure_cached に委譲する。
         """
-        if self._is_closed or self._parent_closed:
+        if self._is_closed or self._parent_closed or self._connection_state.rollback_only:
             self._check_connection()
         # FAST PATH: already cached
         if not self._lru_mode:
@@ -1996,7 +1995,7 @@ class NanaSQLite(MutableMapping):
 
     def get(self, key: str, default: Any = None) -> Any:
         """dict.get(key, default)"""
-        if self._is_closed or self._parent_closed:
+        if self._is_closed or self._parent_closed or self._connection_state.rollback_only:
             self._check_connection()
         if not self._lru_mode:
             # PERF-15: same try/except optimisation as __getitem__ (PERF-14).
@@ -5000,11 +4999,11 @@ class NanaSQLite(MutableMapping):
             NanaSQLiteConnectionError: 接続が閉じられている場合
             NanaSQLiteDatabaseError: ロールバックに失敗した場合
         """
-        if not self._connection_state.rollback_only:
-            self._check_connection()
-
         try:
-            with self._acquire_lock():
+            # Rollback is also the recovery path when a batch has aborted the
+            # transaction. It only needs the lock, without sampling data_version.
+            with self._acquire_lock(track_ttl=False):
+                self._check_connection(allow_rollback_only=True)
                 self._require_transaction_owner()
                 try:
                     if not (self._connection_state.rollback_only and self._connection.getautocommit()):

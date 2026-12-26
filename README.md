@@ -16,7 +16,7 @@
 
 ### Trying 1.8.0rc3
 
-**Unpublished release candidate · 2026-12-13 UTC.** Back up your database and work on a copy. The [RC2 to RC3 upgrade guide](docs/site/en/rc3.md) includes a runnable restore check.
+**Unpublished release candidate.** Back up your database and work on a copy. The [RC2 to RC3 upgrade guide](docs/site/en/rc3.md) includes a runnable restore check.
 
 | Change since RC2 | When to use it |
 | --- | --- |
@@ -336,7 +336,7 @@ db.sql_insert("users", {"name": "Alice", "age": 25})
 
 ### 1.8.0rc3 を試す
 
-**未公開のリリース候補です（2026-12-13 UTC）。** DB をバックアップし、コピーでお試しください。[RC2 から RC3 への移行ガイド](docs/site/rc3.md)に復元を確かめる実行例があります。
+**未公開のリリース候補です。** DB をバックアップし、コピーでお試しください。[RC2 から RC3 への移行ガイド](docs/site/rc3.md)に復元を確かめる実行例があります。
 
 | RC2 からの変更点 | 使いどころ |
 | --- | --- |

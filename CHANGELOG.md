@@ -6,15 +6,15 @@
 
 ## 日本語
 
-### [1.8.0rc3] - 2026-12-13
+### [1.8.0rc3]
 
-**未公開のリリース候補です（2026-12-13 UTC）。** DB のコピーで [RC2 からの移行と復元の確認](docs/site/rc3.md)をお試しください。[大量データの処理と非同期の受付制御](docs/site/scale_options.md)に用途別の選び方とコード例があります。
+**未公開のリリース候補です。** DB のコピーで [RC2 からの移行と復元の確認](docs/site/rc3.md)をお試しください。[大量データの処理と非同期の受付制御](docs/site/scale_options.md)に用途別の選び方とコード例があります。
 
 #### 走査・一時領域・バッチ
 
 - `iter_items` / `aiter_items` にキーワード専用の `after_key` を追加しました。値だけをキー順で処理する `iter_values` / `aiter_values` も同じ境界から再開できます。ページ間には別の変更が見える場合があります。
 - `temp_store` に `"default"`・`"file"`・`"memory"` を指定すると、主接続と非同期読取プールの各接続を開くときに適用します。既定の `None` は従来の設定を維持します。
-- V1 の明示取引内で `batch_update`・`batch_delete`・`batch_update_partial` がセーブポイントを使い、親子をまとめて確定できます。取引全体を取り消す SQLite エラーが発生した場合はロールバックの後始末が必要です。V2 の書き戻し単位は変わりません。
+- V1 の明示取引内で `batch_update`・`batch_delete`・`batch_update_partial` がセーブポイントを使い、親子をまとめて確定できます。セーブポイントから復帰できないエラーが発生した場合は取引をロールバックしてください。データベース TTL を使う場合もロールバックで復帰できます。V2 の書き戻し単位は変わりません。
 
 #### 非同期の受付制御と復元
 
@@ -1440,15 +1440,15 @@
 
 ## English
 
-### [1.8.0rc3] - 2026-12-13
+### [1.8.0rc3]
 
-**Unpublished release candidate dated 2026-12-13 UTC.** Try the [upgrade and restore checks for RC2 users](docs/site/en/rc3.md) on a copy of your database. See [Large exports, grouped writes and async admission](docs/site/en/scale_options.md) for examples and trade-offs.
+**Unpublished release candidate.** Try the [upgrade and restore checks for RC2 users](docs/site/en/rc3.md) on a copy of your database. See [Large exports, grouped writes and async admission](docs/site/en/scale_options.md) for examples and trade-offs.
 
 #### Scans, temporary storage and batch writes
 
 - Added keyword-only `after_key` to `iter_items` and `aiter_items`. New `iter_values` and `aiter_values` scan values in key order using the same exclusive boundary. Later pages may see intervening writes.
 - Set `temp_store` to `"default"`, `"file"` or `"memory"` when opening main and pooled connections. The default `None` preserves prior behavior.
-- In an explicit V1 transaction, `batch_update`, `batch_delete` and `batch_update_partial` now use savepoints. A parent and its children can commit changes together. SQLite errors that abort the entire transaction require rollback cleanup. V2 write-back boundaries are unchanged.
+- In an explicit V1 transaction, `batch_update`, `batch_delete` and `batch_update_partial` now use savepoints. A parent and its children can commit changes together. If SQLite cannot recover the batch through its savepoint, roll back the transaction to clear its state. This also works with database-scope TTL. V2 write-back boundaries are unchanged.
 
 #### Async admission and restore
 

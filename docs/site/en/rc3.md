@@ -1,6 +1,6 @@
 # Upgrading from 1.8.0rc2 to 1.8.0rc3
 
-**1.8.0rc3 is an unpublished release candidate dated 2026-12-13 UTC.** In a fresh virtual environment, run these commands from the root of the RC3 source tree. Back up existing databases and test reads, writes and reopening on a copy.
+**1.8.0rc3 is an unpublished release candidate.** In a fresh virtual environment, run these commands from the root of the RC3 source tree. Back up existing databases and test reads, writes and reopening on a copy.
 
 ```bash
 python -m pip install .
