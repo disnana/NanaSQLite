@@ -1,17 +1,17 @@
-# Upgrading from 1.8.0rc2 to 1.8.0rc3
+# Upgrading to NanaSQLite 1.8.0
 
-**1.8.0rc3 is an unpublished release candidate.** In a fresh virtual environment, run these commands from the root of the RC3 source tree. Back up existing databases and test reads, writes and reopening on a copy.
+**NanaSQLite 1.8.0 is the stable release.** Install it from PyPI in a fresh virtual environment. Back up existing databases and test reads, writes and reopening on a copy.
 
 ```bash
-python -m pip install .
+python -m pip install "nanasqlite==1.8.0"
 python -c "import nanasqlite; print(nanasqlite.__version__)"
 ```
 
-The installation above requires APSW. If `orjson` is already installed, the default `json_backend="auto"` continues to select it. Check your installed version against the advisories and set `json_backend="json"` to use Python’s standard JSON library. [JSON backends and dependencies](./json_compatibility.md)
+The standard install above requires APSW at runtime. If `orjson` is already installed, the default `json_backend="auto"` selects it. `orjson` 3.13.0 is affected by four known OSV advisories. For workloads that process untrusted JSON, set `json_backend="json"`. The standard backend requires converting values such as `datetime` before writing. See [JSON backends and dependencies](./json_compatibility.md) for advisories and compatibility details.
 
 ## Changes since RC2
 
-| Task | RC2 | RC3 |
+| Task | RC2 | 1.8.0 |
 | --- | --- | --- |
 | [Restore an async database](./async_guide.md) | Close all clients and restore on a dedicated connection without a pool | Close other connections and call `await db.arestore(path)` on the parent to rebuild the read pool |
 | Use an in-memory database or an empty path | A pool could read a separate, empty database | A positive `read_pool_size` raises `ValueError` at construction. Keep the default `0` |

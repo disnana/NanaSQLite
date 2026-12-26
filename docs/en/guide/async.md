@@ -202,7 +202,7 @@ async with AsyncNanaSQLite("mydata.db") as db:
 
 `max_workers` (default 5) caps worker threads. Writes on a single connection run in sequence. Try `max_pending_operations` to bound submitted and running jobs and cap the queue in the application as well. Compare throughput, rejected requests and end-to-end p95 and p99 separately for reads and writes. For multiple keys, consider `abatch_get` or `abatch_get_snapshot`.
 
-In [1.8.0rc3](../../site/en/scale_options.md), set a limit and `admission_timeout=0` to raise `asyncio.TimeoutError` immediately when full. Call `db.get_admission_stats()` without `await` for shared pending, submitted and timeout counts. Cache-only reads are excluded. On RC2, use a positive number of seconds for a finite timeout.
+In [1.8.0](../../site/en/scale_options.md), set a limit and `admission_timeout=0` to raise `asyncio.TimeoutError` immediately when full. Call `db.get_admission_stats()` without `await` for shared pending, submitted and timeout counts. Cache-only reads are excluded. On RC2, use a positive number of seconds for a finite timeout.
 
 #### Use a read-only connection pool
 
@@ -234,9 +234,9 @@ asyncio.run(main())
 
 #### Restore and in-memory databases
 
-- Keep `read_pool_size=0` for `:memory:`, `file::memory:…` and the empty path `""`. With a positive pool size, RC2 can read a separate, empty database. RC3 raises `ValueError` at construction.
+- Keep `read_pool_size=0` for `:memory:`, `file::memory:…` and the empty path `""`. With a positive pool size, RC2 can read a separate, empty database. 1.8.0 raises `ValueError` at construction.
 - **On 1.8.0rc2**, pooled reads may return pre-restore rows. Close all clients, use a dedicated connection without a pool to restore, close it, and reopen the clients.
-- **On 1.8.0rc3**, finish transactions, close other clients and call `await db.arestore(path)` on the parent. Calling `db.sync_db.restore(...)` bypasses async pool management. Restore drains admitted parent and child work and closes the readers before replacing the database. It then rebuilds the pool. New requests during restore raise `NanaSQLiteTransactionError`.
+- **On 1.8.0**, finish transactions, close other clients and call `await db.arestore(path)` on the parent. Calling `db.sync_db.restore(...)` bypasses async pool management. Restore drains admitted parent and child work and closes the readers before replacing the database. It then rebuilds the pool. New requests during restore raise `NanaSQLiteTransactionError`.
 - Finish scans before restoring. An iterator can retain rows fetched from the old file. Start a new iterator after restore. Close handles to child tables absent from the backup and recreate those tables with `table()` only if needed.
 - An `admission_timeout` before submission leaves the database unchanged. Cancelling after submission waits for the worker. Check the result before retrying. If rebuilding the pool fails, close and reopen the client.
 

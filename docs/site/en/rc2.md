@@ -2,7 +2,7 @@
 
 Use `python -m pip install "nanasqlite==1.8.0rc2"` in a fresh environment. Back up your stable or RC1 database first. Test reads, writes and reopening on a copy.
 
-For resumable value scans, V1 batches in transactions and a fix for stale pooled reads after restore, see the [RC2 to RC3 upgrade guide](./rc3.md).
+For resumable value scans, V1 batches in transactions and a fix for stale pooled reads after restore, see the [RC2 to 1.8.0 upgrade guide](./upgrade_1_8.md).
 
 ## Choose the result you need
 

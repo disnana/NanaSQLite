@@ -1,6 +1,6 @@
 # Choosing a JSON backend
 
-**1.8.0rc2 (release candidate, 2026-12-13)** adds `json_backend` to both `NanaSQLite` and `AsyncNanaSQLite`. The default keeps the existing automatic selection. To keep serialization consistent across deployments, specify the same backend when opening each instance.
+**NanaSQLite 1.8.0** supports `json_backend` on both `NanaSQLite` and `AsyncNanaSQLite`. The default keeps the existing automatic selection. To keep serialization consistent across deployments, specify the same backend when opening each instance.
 
 | Setting | Selected backend | When to use it |
 | --- | --- | --- |
@@ -25,7 +25,7 @@ if HAS_ORJSON:
 
 The `[speed]`, `[dev]` and `[all]` extras still include `orjson`. Other packages may also install it and affect the result of `"auto"`. Selecting `json_backend="json"` controls reads and writes for one instance. It leaves installed packages and other applications unchanged.
 
-All four OSV advisories below list `orjson` 3.13.0 as affected. Check the ranges against your installed version. You can explicitly select standard `json` to avoid using `orjson` for these operations. When a fix becomes available, confirm which advisories it addresses, update the dependency and retest compatibility and performance.
+NanaSQLite 1.8.0 includes `orjson` 3.13.0 in its `[speed]`, `[dev]` and `[all]` extras. Four known OSV advisories list this version as affected. For workloads that process untrusted JSON, explicitly set `json_backend="json"` instead of relying on `"auto"`. The standard backend does not automatically convert values such as `datetime`, so convert them before writing. When a fix becomes available, confirm which advisories it addresses, update the dependency and retest compatibility and performance.
 
 [PYSEC-2026-4403](https://osv.dev/vulnerability/PYSEC-2026-4403) · [PYSEC-2026-4404](https://osv.dev/vulnerability/PYSEC-2026-4404) · [PYSEC-2026-4405](https://osv.dev/vulnerability/PYSEC-2026-4405) · [PYSEC-2026-4406](https://osv.dev/vulnerability/PYSEC-2026-4406)
 
@@ -87,7 +87,7 @@ Changing the selection does not migrate or rewrite existing database files. Stan
 ### Upgrading from 1.7.1
 
 1. Record whether the current application has `orjson` installed, note its version and create a [backup](./operations.md). A dependency change can alter the selection made by `"auto"`.
-2. Open the copy with 1.8.0rc2 and check `db.json_backend`. Compare the types and values of representative records using `get_fresh()`. For supported v1 immediate-persistence settings, a [snapshot read](./snapshot_reads.md) can check several keys together.
+2. Open the copy with 1.8.0 and check `db.json_backend`. Compare the types and values of representative records using `get_fresh()`. For supported v1 immediate-persistence settings, a [snapshot read](./snapshot_reads.md) can check several keys together.
 3. Write test values to the copy, close it and reopen it. If the old application will keep reading the same database, confirm it can read the new values too.
 
 ## Compare size and performance

@@ -20,7 +20,7 @@ export default defineConfig({
                 items: [
                     { text: '導入ガイド', link: '/guide' },
                     { text: 'クイックリファレンス', link: '/quick_reference' },
-                    { text: 'RC2 から RC3 への移行', link: '/rc3' },
+                    { text: 'NanaSQLite 1.8.0 への移行', link: '/upgrade_1_8' },
                     { text: '変更履歴 (Changelog)', link: '/changelog' }
                 ]
             },
@@ -89,7 +89,7 @@ export default defineConfig({
                         items: [
                             { text: 'Tutorial', link: '/en/guide' },
                             { text: 'Quick Reference', link: '/en/quick_reference' },
-                            { text: 'Upgrading from RC2 to RC3', link: '/en/rc3' },
+                            { text: 'Upgrading to NanaSQLite 1.8.0', link: '/en/upgrade_1_8' },
                             { text: 'Changelog', link: '/en/changelog' }
                         ]
                     },

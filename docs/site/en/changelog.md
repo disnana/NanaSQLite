@@ -4,9 +4,9 @@ outline: [2, 3]
 
 # Changelog
 
-### [1.8.0rc3]
+### [1.8.0] - 2026-12-26
 
-**Unpublished release candidate.** Try the [upgrade and restore checks for RC2 users](/en/rc3.md) on a copy of your database. See [Large exports, grouped writes and async admission](/en/scale_options.md) for examples and trade-offs.
+**Stable release.** Back up before upgrading from 1.7.1 or 1.8.0rc2, then check reads, writes and restore on a copy. See the [upgrade guide](/en/upgrade_1_8.md) and [large exports, grouped writes and async admission](/en/scale_options.md).
 
 #### Scans, temporary storage and batch writes
 
@@ -20,6 +20,10 @@ outline: [2, 3]
 - Fixed a Python 3.9 race when a slot became available as a waiting caller was cancelled. The client could submit the cancelled job or lose the available slot. A write can still finish after cancellation once submitted. Check the result before retrying.
 - Parent `arestore` now drains admitted work, closes the SQL read pool before replacing the file and reopens the readers. This fixes stale rows returned by `query`, `fetch_all` and other pooled reads after restore. Restore may complete after cancellation once submitted. If the pool cannot reopen, close and reopen the client. See the [async guide](/en/async_guide.md) for the RC2 workaround.
 - Using a read pool with `:memory:` or an empty temporary path now raises `ValueError` at construction. Use `read_pool_size=0`. Clarified KV and SQL read routing and batch transaction boundaries.
+
+#### Dependencies and security advisories
+
+- The optional `[speed]`, `[dev]` and `[all]` extras include `orjson` 3.13.0. Four known OSV advisories list this version as affected: [PYSEC-2026-4403](https://osv.dev/vulnerability/PYSEC-2026-4403), [PYSEC-2026-4404](https://osv.dev/vulnerability/PYSEC-2026-4404), [PYSEC-2026-4405](https://osv.dev/vulnerability/PYSEC-2026-4405) and [PYSEC-2026-4406](https://osv.dev/vulnerability/PYSEC-2026-4406). For untrusted JSON, select `json_backend="json"`. The standard backend requires converting values such as `datetime` before writing. See [JSON backend compatibility](/en/json_compatibility.md).
 
 ### [1.8.0rc2] - 2026-12-13
 

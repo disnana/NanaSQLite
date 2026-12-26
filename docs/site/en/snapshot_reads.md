@@ -2,7 +2,7 @@
 
 NOCASE tables preserve each requested spelling. Use `count_present` if you only need the count. [Choosing an operation and upgrading to RC2](./rc2)
 
-**Available in 1.8.0rc2 (release candidate, 2026-12-13).** Combining an old price with a new currency can produce a quote that never existed. Write the pair in one `batch_update()` call and read it in one `batch_get_snapshot()` call.
+**Available in 1.8.0.** Combining an old price with a new currency can produce a quote that never existed. Write the pair in one `batch_update()` call and read it in one `batch_get_snapshot()` call.
 
 ## Choose a read operation
 

@@ -13,8 +13,8 @@ hero:
       text: Get Started
       link: /en/guide
     - theme: alt
-      text: Try 1.8.0rc3
-      link: /en/rc3
+      text: Upgrade to 1.8.0
+      link: /en/upgrade_1_8
     - theme: alt
       text: GitHub
       link: https://github.com/disnana/NanaSQLite

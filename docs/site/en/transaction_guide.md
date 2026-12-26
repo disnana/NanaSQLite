@@ -1,6 +1,6 @@
 # Transaction Guide
 
-Use one task per explicit transaction. A competing task receives `NanaSQLiteTransactionError`. [Upgrading from RC2 to RC3](./rc3.md)
+Use one task per explicit transaction. A competing task receives `NanaSQLiteTransactionError`. [Upgrading from RC2 to 1.8.0](./upgrade_1_8.md)
 
 NanaSQLite provides an easy-to-use API for SQLite transaction functionality. This guide covers everything from basics to advanced usage of transactions.
 
@@ -318,7 +318,7 @@ print(f"Speed improvement: {elapsed_without / elapsed_with:.1f}x")
 
 ### Combined with Batch Operations
 
-With immediate V1 writes in [1.8.0rc3](./scale_options.md), `batch_update`, `batch_update_partial` and `batch_delete` on the same connection can join `db.transaction()`. Each batch uses an internal savepoint. The outer transaction commits the changes. Nested `transaction()` blocks remain unsupported. Check partial rejections and let an exception leave the block to roll back all changes.
+With immediate V1 writes in [1.8.0](./scale_options.md), `batch_update`, `batch_update_partial` and `batch_delete` on the same connection can join `db.transaction()`. Each batch uses an internal savepoint. The outer transaction commits the changes. Nested `transaction()` blocks remain unsupported. Check partial rejections and let an exception leave the block to roll back all changes.
 
 Stop if SQLite rolls back the entire transaction, for example through a trigger using `RAISE(ROLLBACK)`. Let the exception leave the block. For a manually started transaction, call `rollback()` on the opening instance. External hook effects cannot be undone. V2 write-back remains separate.
 

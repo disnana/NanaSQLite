@@ -1,7 +1,7 @@
 # Large exports, grouped writes and async admission
 
-::: tip 1.8.0rc3 · unpublished release candidate
-Use the [RC2 to RC3 upgrade guide](./rc3.md) to install from source and try restoring a database with pooled SQL reads.
+::: tip NanaSQLite 1.8.0
+See the [upgrade guide](./upgrade_1_8.md) for the new features and a restore check with pooled SQL reads.
 :::
 
 | Task | Option | When to use it |

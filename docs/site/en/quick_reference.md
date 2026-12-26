@@ -1,6 +1,6 @@
 # Quick Reference
 
-See the [RC2 to RC3 upgrade guide](./rc3.md) and [changelog](./changelog.md) for compatibility checks and examples.
+See the [RC2 to 1.8.0 upgrade guide](./upgrade_1_8.md) and [changelog](./changelog.md) for compatibility checks and examples.
 
 ## Class: NanaSQLite
 
@@ -32,7 +32,7 @@ Pass `json_backend`, `temp_store` and `ttl_scope` by keyword. The additional set
 |-----------|------|---------|-------------|
 | `db_path` | `str` | *Required* | Path to SQLite database file |
 | `table` | `str` | `"data"` | Table name used for storage |
-| `json_backend` | `str` | `"auto"` | Use `orjson` if importable, otherwise `json`. Choose `"json"` or `"orjson"` explicitly. Read the result with [`db.json_backend`](./json_compatibility.md) (1.8.0rc2). |
+| `json_backend` | `str` | `"auto"` | Use `orjson` if importable, otherwise `json`. Choose `"json"` or `"orjson"` explicitly. Read the result with [`db.json_backend`](./json_compatibility.md) (1.8.0). |
 | [`temp_store`](./scale_options.md) | `str \| None` | `None` | Keep previous settings, or set `"default"`, `"file"` or `"memory"` on new main and pooled connections |
 | [`ttl_scope`](./cache_strategies.md) | `str \| None` | `None` | TTL only. Choose `"cache"` or `"database"`. Omit to follow `cache_persistence_ttl` |
 | `cache_consistency` | `str` | `"manual"` | Select [`"auto"`](./operations.md) to detect external changes during ordinary reads with immediate persistence |
@@ -51,7 +51,7 @@ Pass `json_backend`, `temp_store` and `ttl_scope` by keyword. The additional set
 | `v2_max_dlq_size` | `int \| None` | `1000` | Maximum DLQ entries. Use None for unbounded behavior |
 | `v2_enable_metrics` | `bool` | `False` | Collect metrics for v2 engine flushes |
 
-### Async options in RC3
+### Async options in 1.8.0
 
 - `read_pool_size=0` keeps SQL reads on the main connection. For concurrent SQL reads on files, see the [read pool and restore guide](./async_guide.md).
 - Set `max_pending_operations` to a positive integer. Use `admission_timeout=None` to wait, a positive timeout in seconds to limit the wait, or `0` to reject immediately when full. Read [`db.get_admission_stats()`](./scale_options.md) without `await`.
@@ -345,11 +345,11 @@ config_db["theme"] = "dark"
 | `iter_items(after_key=k)` | `db.aiter_items(after_key=k)` | Pairs after `k` in key order. Use `async for` in async code |
 | `iter_values(after_key=k)` | `db.aiter_values(after_key=k)` | Decoded values only, preserving duplicates |
 
-The [paged scans](./scale_options.md) in RC3 may see changes between pages. [Snapshot reads](./snapshot_reads.md) require V1 immediate persistence. By default `require_all=False` omits missing keys. Both snapshot methods accept `chunk_size` (1–900, default 900).
+The [paged scans](./scale_options.md) in 1.8.0 may see changes between pages. [Snapshot reads](./snapshot_reads.md) require V1 immediate persistence. By default `require_all=False` omits missing keys. Both snapshot methods accept `chunk_size` (1–900, default 900).
 
 ### `batch_update(mapping: dict) -> None`
 
-With immediate V1 writes, a standalone batch commits in one transaction. In RC3, [group batches across tables](./transaction_guide.md) by calling `batch_update`, `batch_update_partial` or `batch_delete` inside `transaction()`. The outer transaction decides when to commit.
+With immediate V1 writes, a standalone batch commits in one transaction. In 1.8.0, [group batches across tables](./transaction_guide.md) by calling `batch_update`, `batch_update_partial` or `batch_delete` inside `transaction()`. The outer transaction decides when to commit.
 
 ```python
 db.batch_update({

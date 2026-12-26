@@ -1,6 +1,6 @@
 # トランザクションガイド
 
-非同期の明示取引は同じタスクで操作します。他タスクの競合時は `NanaSQLiteTransactionError` になります。[RC2 から RC3 への移行](./rc3.md)
+非同期の明示取引は同じタスクで操作します。他タスクの競合時は `NanaSQLiteTransactionError` になります。[RC2 から 1.8.0 への移行](./upgrade_1_8.md)
 
 NanaSQLiteは、SQLiteのトランザクション機能を簡単に使用できるAPIを提供しています。このガイドでは、トランザクションの基本から高度な使用方法まで解説します。
 
@@ -336,7 +336,7 @@ print(f"速度向上: {elapsed_without / elapsed_with:.1f}倍")
 
 ### バッチ操作との組み合わせ
 
-**[1.8.0rc3](./scale_options.md)** の V1 では、同じ接続の `batch_update`・`batch_update_partial`・`batch_delete` を `db.transaction()` の内側で使えます。バッチごとのセーブポイントは外側の取引で確定します。取引の入れ子はできません。部分成功で返る拒否結果を確認し、全件を取り消す場合は例外を外へ伝えてください。
+**[1.8.0](./scale_options.md)** の V1 では、同じ接続の `batch_update`・`batch_update_partial`・`batch_delete` を `db.transaction()` の内側で使えます。バッチごとのセーブポイントは外側の取引で確定します。取引の入れ子はできません。部分成功で返る拒否結果を確認し、全件を取り消す場合は例外を外へ伝えてください。
 
 SQLite がトリガーの `RAISE(ROLLBACK)` などで取引全体を取り消した場合は処理を止めます。例外をブロックの外へ伝え、手動開始時は取引を開始したインスタンスで `rollback()` を呼んでください。フックによる外部への通知は取り消せません。V2 の書き戻しは対象外です。
 

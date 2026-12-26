@@ -14,9 +14,9 @@
 
 ## English
 
-### Trying 1.8.0rc3
+### NanaSQLite 1.8.0
 
-**Unpublished release candidate.** Back up your database and work on a copy. The [RC2 to RC3 upgrade guide](docs/site/en/rc3.md) includes a runnable restore check.
+**NanaSQLite 1.8.0 is the stable release.** Back up your database and verify the upgrade on a copy. The [upgrade guide](docs/site/en/upgrade_1_8.md) includes a runnable backup and restore check.
 
 | Change since RC2 | When to use it |
 | --- | --- |
@@ -26,7 +26,7 @@
 | [Configure temporary storage](docs/site/en/scale_options.md) | Set `temp_store` for the main connection and pooled readers. The default `None` preserves prior behavior. |
 | [Reject excess async work](docs/site/en/scale_options.md) | With `max_pending_operations` set, `admission_timeout=0` raises `asyncio.TimeoutError` when full. Inspect `get_admission_stats()` without `await`. |
 
-### Earlier changes from 1.7.1 through RC2
+### Earlier changes from 1.7.1 through 1.8.0
 
 See the [RC2 upgrade guide](docs/site/en/rc2.md) for examples and compatibility checks.
 
@@ -57,15 +57,14 @@ Snapshots require idle v1 connections with immediate persistence, without TTL or
 
 ### 📦 Installation
 
-Choose one command in a fresh virtual environment. Run the RC3 commands from the root of the RC3 source tree.
+Choose a command in a fresh virtual environment. The standard install does not add optional JSON or speed dependencies.
 
 | Version | Installation |
 | --- | --- |
-| Stable | `python -m pip install nanasqlite` |
-| 1.8.0rc3 from source | `python -m pip install .` |
-| 1.8.0rc3 from source with the speed extra | `python -m pip install ".[speed]"` |
+| NanaSQLite 1.8.0 | `python -m pip install "nanasqlite==1.8.0"` |
+| 1.8.0 with the speed extra | `python -m pip install "nanasqlite[speed]==1.8.0"` |
 
-For other RC3 extras, replace `speed` with the desired extra in `".[speed]"`.
+For another optional extra, replace `speed` with its name. The `[speed]`, `[dev]` and `[all]` extras include `orjson` 3.13.0, which is affected by four known OSV advisories: [PYSEC-2026-4403](https://osv.dev/vulnerability/PYSEC-2026-4403), [PYSEC-2026-4404](https://osv.dev/vulnerability/PYSEC-2026-4404), [PYSEC-2026-4405](https://osv.dev/vulnerability/PYSEC-2026-4405) and [PYSEC-2026-4406](https://osv.dev/vulnerability/PYSEC-2026-4406). For workloads that process untrusted JSON, use `json_backend="json"`; the standard backend requires values such as `datetime` and UUIDs to be converted before writing. See [JSON backend compatibility](docs/site/en/json_compatibility.md) for the differences and examples.
 
 ```bash
 # Optional dependencies (orjson, lru-dict, nanalib)
@@ -85,7 +84,7 @@ uv sync --group spec
 tox -e spec
 ```
 
-**Choosing a JSON backend.** Both sync and async constructors keep `json_backend="auto"` by default. This selects `orjson` when importable, otherwise standard `json`. Set `"json"` to use the standard library or `"orjson"` to require the optional package.
+**Choosing a JSON backend.** Both sync and async constructors keep `json_backend="auto"` by default. This selects `orjson` when importable, otherwise standard `json`. Set `"json"` to use the standard library or `"orjson"` to require the optional package. See the advisory note above before using `orjson` with untrusted JSON.
 
 ```python
 from nanasqlite import NanaSQLite
@@ -334,9 +333,9 @@ db.sql_insert("users", {"name": "Alice", "age": 25})
 
 ## 日本語
 
-### 1.8.0rc3 を試す
+### NanaSQLite 1.8.0
 
-**未公開のリリース候補です。** DB をバックアップし、コピーでお試しください。[RC2 から RC3 への移行ガイド](docs/site/rc3.md)に復元を確かめる実行例があります。
+**NanaSQLite 1.8.0 は正式版です。** DB をバックアップし、コピーで更新を確認してください。[移行ガイド](docs/site/upgrade_1_8.md)にバックアップと復元の実行例があります。
 
 | RC2 からの変更点 | 使いどころ |
 | --- | --- |
@@ -346,7 +345,7 @@ db.sql_insert("users", {"name": "Alice", "age": 25})
 | [一時領域の選択](docs/site/scale_options.md) | 主接続とプールの一時領域を `temp_store` で指定します。既定の `None` は従来の設定を維持します。 |
 | [非同期の受付制御](docs/site/scale_options.md) | `max_pending_operations` と `admission_timeout=0` を指定すると満杯時に即座に `asyncio.TimeoutError` が発生します。`get_admission_stats()` は `await` なしで呼びます。 |
 
-### 1.7.1 から RC2 までの変更点
+### 1.7.1 から 1.8.0 までの変更点
 
 使用例と互換性については [RC2 の使い分けと移行](docs/site/rc2.md)をご確認ください。
 
@@ -377,15 +376,14 @@ db.sql_insert("users", {"name": "Alice", "age": 25})
 
 ### 📦 インストール
 
-新しい仮想環境で、次のいずれかを実行してください。RC3 はソースツリーのルートでインストールします。
+新しい仮想環境で、次のいずれかを実行してください。通常のインストールでは JSON や高速化用のオプション依存を追加しません。
 
 | バージョン | インストール |
 | --- | --- |
-| 安定版 | `python -m pip install nanasqlite` |
-| 1.8.0rc3 のソースから | `python -m pip install .` |
-| 1.8.0rc3 のソースから高速化用の依存関係を含める | `python -m pip install ".[speed]"` |
+| NanaSQLite 1.8.0 | `python -m pip install "nanasqlite==1.8.0"` |
+| 高速化用の依存関係を含める | `python -m pip install "nanasqlite[speed]==1.8.0"` |
 
-RC3 にほかのオプションを追加する場合は `".[speed]"` の `speed` を希望のオプション名に置き換えます。
+ほかのオプションを追加する場合は `[speed]` の `speed` を希望のオプション名に置き換えます。`[speed]`・`[dev]`・`[all]` には `orjson` 3.13.0 が含まれます。この版には既知の OSV 勧告 4 件があります：[PYSEC-2026-4403](https://osv.dev/vulnerability/PYSEC-2026-4403)、[PYSEC-2026-4404](https://osv.dev/vulnerability/PYSEC-2026-4404)、[PYSEC-2026-4405](https://osv.dev/vulnerability/PYSEC-2026-4405)、[PYSEC-2026-4406](https://osv.dev/vulnerability/PYSEC-2026-4406)。信頼できない JSON を扱う場合は `json_backend="json"` を指定してください。標準バックエンドでは `datetime` や UUID などを保存前に変換する必要があります。違いと例は[JSON バックエンドの互換性](docs/site/json_compatibility.md)をご覧ください。
 
 ```bash
 # 高速化オプション（orjson、lru-dict、nanalib）

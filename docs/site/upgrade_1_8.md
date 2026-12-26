@@ -1,17 +1,17 @@
-# 1.8.0rc2 から 1.8.0rc3 への移行
+# NanaSQLite 1.8.0 への移行
 
-**1.8.0rc3 は未公開のリリース候補です。** 新しい仮想環境で RC3 のソースツリーのルートから次のコマンドを実行します。既存の DB はバックアップし、コピーで読み書きと再オープンを確認してください。
+**NanaSQLite 1.8.0 は正式版です。** 新しい仮想環境に PyPI からインストールします。既存の DB はバックアップし、コピーで読み書きと再オープンを確認してください。
 
 ```bash
-python -m pip install .
+python -m pip install "nanasqlite==1.8.0"
 python -c "import nanasqlite; print(nanasqlite.__version__)"
 ```
 
-上のコマンドで入る実行時の必須依存は APSW です。既存環境で `orjson` が導入済みなら、既定の `json_backend="auto"` で引き続き選ばれます。利用中の版と勧告を照合し、標準ライブラリの JSON を使う場合は `json_backend="json"` を指定してください。[JSON バックエンドと依存関係](./json_compatibility.md)
+上の通常のインストールでは APSW だけが実行時の必須依存です。`orjson` がすでにインストールされている環境では、既定の `json_backend="auto"` がそれを選択します。`orjson` 3.13.0 は既知の OSV 勧告 4 件の対象です。信頼できない JSON を扱う場合は `json_backend="json"` を指定してください。標準バックエンドでは `datetime` などを保存前に変換します。勧告と互換性の詳細は[JSON バックエンドと依存関係](./json_compatibility.md)をご覧ください。
 
 ## RC2 からの変更点
 
-| 目的 | RC2 | RC3 |
+| 目的 | RC2 | 1.8.0 |
 | --- | --- | --- |
 | [非同期の復元](./async_guide.md) | 全クライアントを閉じ、プールなしの専用接続で復元 | 他の接続を閉じて親で `await db.arestore(path)`。読み取りプールを作り直す |
 | メモリ DB や空パスでの利用 | プールを有効にすると別の空 DB を読む可能性がある | 正の `read_pool_size` は作成時に `ValueError`。既定の `0` を使う |

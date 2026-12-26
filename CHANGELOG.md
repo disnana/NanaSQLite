@@ -6,9 +6,9 @@
 
 ## 日本語
 
-### [1.8.0rc3]
+### [1.8.0] - 2026-12-26
 
-**未公開のリリース候補です。** DB のコピーで [RC2 からの移行と復元の確認](docs/site/rc3.md)をお試しください。[大量データの処理と非同期の受付制御](docs/site/scale_options.md)に用途別の選び方とコード例があります。
+**正式版です。** 1.7.1 や 1.8.0rc2 からの更新前にバックアップし、コピーで読み書きと復元を確認してください。[1.8.0 への移行ガイド](docs/site/upgrade_1_8.md)と[大量データの処理・非同期受付制御](docs/site/scale_options.md)をご覧ください。
 
 #### 走査・一時領域・バッチ
 
@@ -22,6 +22,10 @@
 - Python 3.9 で受付枠の受け渡しとキャンセルが重なると、待機中に取り消した仕事を投入したり、空いた枠を失ったりする問題を修正しました。投入後のキャンセルでは書き込みが完了する場合があります。再試行の前に保存結果を確認してください。
 - 非同期の親で `arestore` するとき、受付済みの仕事を待ち、読み取りプールを閉じてから復元し、開き直します。復元前の行が `query`・`fetch_all` などに残る問題を修正しました。復元の投入後はキャンセルしても完了する場合があります。プールの再作成に失敗したときは、クライアントを閉じて開き直してください。RC2 の回避手順は[非同期ガイド](docs/site/async_guide.md)にあります。
 - `:memory:` や空の一時パスと読み取りプールを組み合わせた場合、作成時に `ValueError` を返します。`read_pool_size=0` を使ってください。KV 読み取りと SQL 読み取りの使い分け、バッチの確定単位を補足しました。
+
+#### 依存関係とセキュリティ勧告
+
+- `[speed]`・`[dev]`・`[all]` はオプション依存 `orjson` 3.13.0 を含みます。この版を対象とする既知の OSV 勧告は [PYSEC-2026-4403](https://osv.dev/vulnerability/PYSEC-2026-4403)、[PYSEC-2026-4404](https://osv.dev/vulnerability/PYSEC-2026-4404)、[PYSEC-2026-4405](https://osv.dev/vulnerability/PYSEC-2026-4405)、[PYSEC-2026-4406](https://osv.dev/vulnerability/PYSEC-2026-4406) です。信頼できない JSON を扱う場合は `json_backend="json"` を指定してください。標準 `json` では `datetime` などの変換を保存前に行う必要があります。詳しくは[JSON バックエンドの互換性](docs/site/json_compatibility.md)をご覧ください。
 
 ### [1.8.0rc2] - 2026-12-13
 
@@ -1440,9 +1444,9 @@
 
 ## English
 
-### [1.8.0rc3]
+### [1.8.0] - 2026-12-26
 
-**Unpublished release candidate.** Try the [upgrade and restore checks for RC2 users](docs/site/en/rc3.md) on a copy of your database. See [Large exports, grouped writes and async admission](docs/site/en/scale_options.md) for examples and trade-offs.
+**Stable release.** Back up before upgrading from 1.7.1 or 1.8.0rc2, then check reads, writes and restore on a copy. See the [upgrade guide](docs/site/en/upgrade_1_8.md) and [large exports, grouped writes and async admission](docs/site/en/scale_options.md).
 
 #### Scans, temporary storage and batch writes
 
@@ -1456,6 +1460,10 @@
 - Fixed a Python 3.9 race when a slot became available as a waiting caller was cancelled. The client could submit the cancelled job or lose the available slot. A write can still finish after cancellation once submitted. Check the result before retrying.
 - Parent `arestore` now drains admitted work, closes the SQL read pool before replacing the file and reopens the readers. This fixes stale rows returned by `query`, `fetch_all` and other pooled reads after restore. Restore may complete after cancellation once submitted. If the pool cannot reopen, close and reopen the client. See the [async guide](docs/site/en/async_guide.md) for the RC2 workaround.
 - Using a read pool with `:memory:` or an empty temporary path now raises `ValueError` at construction. Use `read_pool_size=0`. Clarified KV and SQL read routing and batch transaction boundaries.
+
+#### Dependencies and security advisories
+
+- The optional `[speed]`, `[dev]` and `[all]` extras include `orjson` 3.13.0. Four known OSV advisories list this version as affected: [PYSEC-2026-4403](https://osv.dev/vulnerability/PYSEC-2026-4403), [PYSEC-2026-4404](https://osv.dev/vulnerability/PYSEC-2026-4404), [PYSEC-2026-4405](https://osv.dev/vulnerability/PYSEC-2026-4405) and [PYSEC-2026-4406](https://osv.dev/vulnerability/PYSEC-2026-4406). For untrusted JSON, select `json_backend="json"`. The standard backend requires converting values such as `datetime` before writing. See [JSON backend compatibility](docs/site/en/json_compatibility.md).
 
 ### [1.8.0rc2] - 2026-12-13
 

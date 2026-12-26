@@ -1,6 +1,6 @@
 # クイックリファレンス
 
-更新時の注意点と使用例は [RC2 から RC3 への移行](./rc3.md)と[変更履歴](./changelog.md)をご覧ください。
+更新時の注意点と使用例は [RC2 から 1.8.0 への移行](./upgrade_1_8.md)と[変更履歴](./changelog.md)をご覧ください。
 
 ## クラス: NanaSQLite
 
@@ -32,7 +32,7 @@ class NanaSQLite(
 |-----------|------|---------|-------------|
 | `db_path` | `str` | *必須* | SQLite データベースファイルへのパス |
 | `table` | `str` | `"data"` | ストレージに使用するテーブル名 |
-| `json_backend` | `str` | `"auto"` | `orjson` を利用できればそれを使い、なければ標準の `json` を使います。`"json"` と `"orjson"` を指定でき、結果は [`db.json_backend`](./json_compatibility.md) で確認できます（1.8.0rc2）。 |
+| `json_backend` | `str` | `"auto"` | `orjson` を利用できればそれを使い、なければ標準の `json` を使います。`"json"` と `"orjson"` を指定でき、結果は [`db.json_backend`](./json_compatibility.md) で確認できます（1.8.0）。 |
 | [`temp_store`](./scale_options.md) | `str \| None` | `None` | 既定は従来どおり。主接続とプールの新規接続に `"default"`、`"file"`、`"memory"` を指定可能 |
 | [`ttl_scope`](./cache_strategies.md) | `str \| None` | `None` | TTL 専用。`"cache"` または `"database"`。省略時は `cache_persistence_ttl` に従う |
 | `cache_consistency` | `str` | `"manual"` | 即時保存で別接続の変更を検知するには [`"auto"`](./operations.md) を使用 |
@@ -61,7 +61,7 @@ class NanaSQLite(
 | `v2_max_dlq_size` | `int \| None` | `1000` | DLQ の最大保持件数。None で無制限 |
 | `v2_enable_metrics` | `bool` | `False` | v2エンジンのフラッシュメトリクスを収集する |
 
-### RC3 の非同期オプション
+### 1.8.0 の非同期オプション
 
 - `read_pool_size=0` では SQL の読み取りに主接続を使います。ファイル DB の並行読み取りは[読み取りプールと復元](./async_guide.md)を参照してください。
 - `max_pending_operations` に正の整数を指定します。`admission_timeout` の既定の `None` は無期限待機、正の秒数は期限付き待機、`0` は満杯時の即時拒否です。[`db.get_admission_stats()`](./scale_options.md) は `await` なしで呼びます。
@@ -355,11 +355,11 @@ config_db["theme"] = "dark"
 | `iter_items(after_key=k)` | `db.aiter_items(after_key=k)` | `k` の次からキー順でキーと値を取得。非同期では `async for` を使用 |
 | `iter_values(after_key=k)` | `db.aiter_values(after_key=k)` | 重複を保ったまま復号した値だけを取得 |
 
-RC3 の[分割走査](./scale_options.md)ではページ間に更新が見える場合があります。[スナップショット読み取り](./snapshot_reads.md)は V1 の即時保存が対象です。既定の `require_all=False` では欠損キーを省きます。両メソッドとも `chunk_size`（1〜900、既定 900）を指定できます。
+1.8.0 の[分割走査](./scale_options.md)ではページ間に更新が見える場合があります。[スナップショット読み取り](./snapshot_reads.md)は V1 の即時保存が対象です。既定の `require_all=False` では欠損キーを省きます。両メソッドとも `chunk_size`（1〜900、既定 900）を指定できます。
 
 ### `batch_update(mapping: dict) -> None`
 
-V1 即時保存の単独呼び出しは 1 トランザクションで確定します。RC3 は `transaction()` 内で `batch_update`、`batch_update_partial`、`batch_delete` を使い、[複数テーブルのバッチを一括確定](./transaction_guide.md)できます。
+V1 即時保存の単独呼び出しは 1 トランザクションで確定します。1.8.0 は `transaction()` 内で `batch_update`、`batch_update_partial`、`batch_delete` を使い、[複数テーブルのバッチを一括確定](./transaction_guide.md)できます。
 
 バリデーターが設定されている場合、全値を事前検証し、1件でも失敗すると全件が拒否されます（アトミック動作）。
 

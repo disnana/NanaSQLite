@@ -20,8 +20,8 @@ NanaSQLiteデータベース接続を初期化します。
 
 - `db_path` (str): SQLiteデータベースファイルのパス。
 - `table` (str, 任意): ストレージに使用するテーブル名。デフォルトは `"data"`。
-- `json_backend`（キーワード専用、1.8.0rc2）— 既定の `"auto"` は `orjson` をインポートできればそれを使い、なければ標準の `json` を使います。`"json"` と `"orjson"` を明示できます。
-- [1.8.0rc3 の `temp_store`](/scale_options.md) は `"default"`（SQLite のビルド時の既定）、`"file"`、`"memory"` を指定できます。既定の `None` は主接続で `optimize=True` なら MEMORY、`False` なら設定を変更しません。復元時も新しい接続に適用します。未知の値は `NanaSQLiteValidationError` になります。
+- `json_backend`（キーワード専用、1.8.0）— 既定の `"auto"` は `orjson` をインポートできればそれを使い、なければ標準の `json` を使います。`"json"` と `"orjson"` を明示できます。
+- [1.8.0 の `temp_store`](/scale_options.md) は `"default"`（SQLite のビルド時の既定）、`"file"`、`"memory"` を指定できます。既定の `None` は主接続で `optimize=True` なら MEMORY、`False` なら設定を変更しません。復元時も新しい接続に適用します。未知の値は `NanaSQLiteValidationError` になります。
 - `cache_strategy` は `"unbounded"`（既定）、`"lru"`、`"ttl"` から選びます。`cache_size` はキャッシュの件数、`cache_ttl` は TTL の秒数です。
 - `ttl_scope` は `cache_strategy="ttl", cache_ttl=60` などで使います。`"cache"` はキャッシュだけを失効させます。`"database"` は期限切れを検出した時に保存行が変わっていないかを確認し、削除を試みます。欠損の記録、容量による追い出し、キャッシュのクリアでは保存行を削除しません。
 - `ttl_scope=None`（既定）は従来の `cache_persistence_ttl` に従います。`False`（既定）は `"cache"`、`True` は `"database"` と同じです。両指定の矛盾、未知の値、TTL 以外での明示指定は `NanaSQLiteValidationError` になります。
@@ -50,7 +50,7 @@ NanaSQLiteデータベース接続を初期化します。
 db.json_backend
 ```
 
-**読み取り専用（1.8.0rc2）**。選択された `"json"` または `"orjson"` を返します。`table()` で作った子テーブルも親の選択を継承します。`HAS_ORJSON` はインポート可否だけを示します。作成時に指定した `"orjson"` を利用できない場合は `ImportError`、無効な指定なら `NanaSQLiteValidationError` が発生します。標準の `json` の使用例とセキュリティ勧告は [JSON バックエンドの選択](/json_compatibility.md)を参照してください。
+**読み取り専用（1.8.0）**。選択された `"json"` または `"orjson"` を返します。`table()` で作った子テーブルも親の選択を継承します。`HAS_ORJSON` はインポート可否だけを示します。作成時に指定した `"orjson"` を利用できない場合は `ImportError`、無効な指定なら `NanaSQLiteValidationError` が発生します。標準の `json` の使用例とセキュリティ勧告は [JSON バックエンドの選択](/json_compatibility.md)を参照してください。
 
 ---
 
@@ -333,7 +333,7 @@ def iter_items(batch_size: int = 1000, *, after_key: str | None = None) -> Itera
 
 V2 では開始時に書き戻し、未解決の失敗が残ると `NanaSQLiteDatabaseError` になります。ページ間で更新が見えるため、時点を固定した出力には検証済みのバックアップを使います。
 
-1.8.0rc3 では `after_key` に最後に処理したキーを渡すと、その次から再開できます。既定の `None` は先頭です。
+1.8.0 では `after_key` に最後に処理したキーを渡すと、その次から再開できます。既定の `None` は先頭です。
 
 
 ---
@@ -344,7 +344,7 @@ V2 では開始時に書き戻し、未解決の失敗が残ると `NanaSQLiteDa
 def iter_values(batch_size: int = 1000, *, after_key: str | None = None) -> Iterator[Any]
 ```
 
-[1.8.0rc3 で追加](/scale_options.md)。ページ単位で読み込み、復号と `after_read` を適用した値をキー昇順で一つずつ返します。重複も保持します。キャッシュに追加しません。`after_key` は境界のキーを含みません。再開位置を記録するときは `iter_items` を使います。V2 では開始時に書き戻します。ページの間に変更が見える場合があります。
+[1.8.0 で追加](/scale_options.md)。ページ単位で読み込み、復号と `after_read` を適用した値をキー昇順で一つずつ返します。重複も保持します。キャッシュに追加しません。`after_key` は境界のキーを含みません。再開位置を記録するときは `iter_items` を使います。V2 では開始時に書き戻します。ページの間に変更が見える場合があります。
 
 
 ---
@@ -419,7 +419,7 @@ def batch_get(keys: list[str]) -> dict[str, Any]
 def batch_get_snapshot(keys: list[str], *, require_all: bool = False, chunk_size: int = 900) -> dict[str, Any]
 ```
 
-**1.8.0rc2（リリース候補）**。SQL が複数に分かれても、最初の読み取り時点の値を返します。アプリケーションのキャッシュは参照も更新もしません。結果の辞書には存在するキーだけが 1 回ずつ入ります。キーの順序は保証されません。保存した JSON の `null` は `None` になります。`require_all=True` を指定すると、入力順で最初の欠損キーに対して `KeyError` が発生します。`chunk_size`（1〜900 の整数）でクエリごとのキー数を制限できます。
+**1.8.0**。SQL が複数に分かれても、最初の読み取り時点の値を返します。アプリケーションのキャッシュは参照も更新もしません。結果の辞書には存在するキーだけが 1 回ずつ入ります。キーの順序は保証されません。保存した JSON の `null` は `None` になります。`require_all=True` を指定すると、入力順で最初の欠損キーに対して `KeyError` が発生します。`chunk_size`（1〜900 の整数）でクエリごとのキー数を制限できます。
 
 ```python
 quote = db.batch_get_snapshot(["price", "currency"], require_all=True)
@@ -438,7 +438,7 @@ v1 の即時保存を使い、同じ接続でのトランザクションとカ�
 def batch_contains_snapshot(keys: list[str], *, chunk_size: int = 900) -> dict[str, bool]
 ```
 
-**1.8.0rc2（リリース候補）**。値のデコードとキャッシュ操作を省き、同じ読み取り時点でのキーの有無を返します。重複は 1 件にまとまり、キーの順序は保証されません。保存した `None` は `True`、欠損は `False` です。`chunk_size`（1〜900 の整数）でクエリごとのキー数を制限できます。
+**1.8.0**。値のデコードとキャッシュ操作を省き、同じ読み取り時点でのキーの有無を返します。重複は 1 件にまとまり、キーの順序は保証されません。保存した `None` は `True`、欠損は `False` です。`chunk_size`（1〜900 の整数）でクエリごとのキー数を制限できます。
 
 ```python
 flags = db.batch_contains_snapshot(["tax", "discount"])
@@ -628,7 +628,7 @@ def get_cache_stats() -> dict[str, Any]
 def batch_update(mapping: dict[str, Any]) -> None
 ```
 
-全件を検証・変換した後、V1 では一つの取引で保存します。[1.8.0rc3](/scale_options.md)では `transaction()` 内でセーブポイントを使い、親子の変更を外側の取引で確定できます。RC2 では明示取引の外で呼びます。V2 と `memory_first` では一括で書き戻しを受け付けますが、ディスクへの保存は複数回のコミットに分かれたり、失敗したりすることがあります。`db.flush(wait=True, check_errors=True)` で結果を確認します。
+全件を検証・変換した後、V1 では一つの取引で保存します。[1.8.0](/scale_options.md)では `transaction()` 内でセーブポイントを使い、親子の変更を外側の取引で確定できます。RC2 では明示取引の外で呼びます。V2 と `memory_first` では一括で書き戻しを受け付けますが、ディスクへの保存は複数回のコミットに分かれたり、失敗したりすることがあります。`db.flush(wait=True, check_errors=True)` で結果を確認します。
 
 
 ---
@@ -641,7 +641,7 @@ def batch_update_partial(mapping: dict[str, Any]) -> dict[str, str]
 
 検証やシリアライズに失敗したキーを除外し、受け付けた分を一括処理します。拒否したキーと理由の辞書を返します。V2 の書き戻し結果は別途 `flush` で確認します。
 
-[1.8.0rc3 の V1](/scale_options.md) では `transaction()` 内でも採用分をセーブポイントで処理します。拒否だけでは外側の取引は取り消されません。RC2 では明示取引の外で呼びます。
+[1.8.0 の V1](/scale_options.md) では `transaction()` 内でも採用分をセーブポイントで処理します。拒否だけでは外側の取引は取り消されません。RC2 では明示取引の外で呼びます。
 
 TTL なしで組み込みの `UniqueHook("email", use_index=True)` だけを使う場合、新規の文字列キーに文字列の `email` を含む辞書を複数登録すると、既存値を一度集計して重複検査に再利用できます。先に受け付けた値が優先されます。既存キーの更新や型が混在する場合は通常の検査を使います。別接続も含めて一意性を保証するには SQL の `UNIQUE` 制約を使います。
 
@@ -654,7 +654,7 @@ TTL なしで組み込みの `UniqueHook("email", use_index=True)` だけを使�
 def batch_delete(keys: list[str]) -> None
 ```
 
-V1 の単独呼び出しでは確定後にキャッシュへ反映します。[1.8.0rc3](/scale_options.md)では `transaction()` 内でセーブポイントを使い、外側の取引で確定します。RC2 では明示取引の外で呼びます。V2 では削除の書き戻しを予約します。
+V1 の単独呼び出しでは確定後にキャッシュへ反映します。[1.8.0](/scale_options.md)では `transaction()` 内でセーブポイントを使い、外側の取引で確定します。RC2 では明示取引の外で呼びます。V2 では削除の書き戻しを予約します。
 
 
 ---
